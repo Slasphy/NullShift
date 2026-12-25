@@ -1,0 +1,49 @@
+# NullShift
+
+A modern, dark-themed Windows desktop utility combining a multi-threaded C++17 memory scanner, dynamic memory watch/editor cards, coordinate teleporter, DirectX/DWM GPU post-processing, process suspension controls, macro engine, Lua 5.5 scripting, and network simulation — packaged into a single standalone executable.
+
+## Features
+
+- **Multi-Threaded Memory Scanner**
+  - Parallel region scanning across CPU cores with `VirtualQueryEx` + `ReadProcessMemory`
+  - **11 Scan Modes:** `Exact Value`, `Bigger than`, `Smaller than`, `Value between`, `Unknown initial value` (raw region snapshot), `Increased`, `Increased by`, `Decreased`, `Decreased by`, `Changed`, `Unchanged` + `Not` & `Hex`
+  - **9 Value Types:** `1 Byte`, `2 Bytes`, `4 Bytes`, `8 Bytes`, `Float`, `Double`, `String` (ASCII/UTF-16, Case-Sensitive), `Array of bytes` (`??` wildcards), `All`
+  - 3-state protection filters (`Writable`, `Executable`, `CopyOnWrite`), `MEM_PRIVATE` / `MEM_IMAGE` / `MEM_MAPPED`, `Fast Scan` (`Alignment` & `Last Digits`), `Undo Scan`, `Pause while scanning`, green static `module+offset` resolution, and live `XYZ Peek`
+  - Built-in Cheat Engine `.CT` XML table importer
+- **Dynamic Memory Cards**
+  - Unlimited scrollable watch/editor cards with custom `Name`, `Address` (or pointer chain `0xBase|off1|off2`), `Type` (`Int32`, `Float`, `Double`), live values, single write, and value lock
+- **Coordinates & Teleport**
+  - Base address + multi-level pointer chain resolver, live X/Y/Z preview, axis nudge controls, and hotkey-bound saved locations
+- **DirectX / DWM Post-FX (`Visuals FX`)**
+  - Real-time GPU compositor 5x5 RGBA color matrix (`Magnification.dll`) + hardware gamma ramp (`SetDeviceGammaRamp`)
+  - Presets (`Vibrance`, `Night Boost`, `Hi-Contrast`, `Thermal`, `Grayscale`), RGB channel gain, invert, and live 5x5 matrix inspector with automatic display restore on exit
+- **Macro, Trigger Bot & Key Remapper**
+  - Auto-clicker, Left/Right auto-hold, pixel-change trigger bot (center or cursor-follow), and real-time key remapper
+- **Lag Switch & Process Freezer**
+  - WinDivert-based network latency/jitter/drop simulator with direction toggle, SFX, and timer overlay
+  - Process Freezer (`NtSuspendProcess` / `NtResumeProcess`) & Time Dilation
+- **Lua 5.5 Script Engine**
+  - Built-in AvalonEdit code editor with Lua 5.5 runtime and Logitech-compatible macro API
+- **Zero-File Embedded Storage & Themes**
+  - Stores theme, configs, and per-game profiles cleanly in `HKCU\Software\NullShift` (no extra `.txt`/`.xml`/`.cfg` files created beside the executable)
+  - Instant runtime switching between **Pure Dark** and **Midnight Blue** themes
+
+## Download
+
+Download the latest versioned standalone executable from the **[Releases](../../releases)** page (`NullShift-v1.0.0.exe`).
+
+## Building from Source
+
+### Requirements
+- Windows 10/11 (x64)
+- Visual Studio 2022 with **Desktop development with C++** (v143, C++17) and **.NET desktop development** (.NET Framework 4.8)
+- WinDivert 2.2.2 (`windivert.h` in `include/`, `WinDivert.lib` in `libs/x64/`)
+
+### Build Steps
+1. Build `everything/everything.vcxproj` in `Release | x64` and copy `everything/x64/Release/everything.exe` to `MenuUI/Resources/nullshift_core.exe`.
+2. Build `MenuUI/MenuUI.csproj` in `Release | Any CPU`.
+3. Output standalone executable is generated at `MenuUI/bin/Release/NullShift.exe`.
+
+## License
+
+MIT License — see [LICENSE](LICENSE).

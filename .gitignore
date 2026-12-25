@@ -1,0 +1,47 @@
+# Backups & Local Extras (kept locally, excluded from GitHub)
+Backup - 12.04.2026/
+Backup - 21.04.2026/
+cheat-engine-master/
+Menu/
+lagmachinePYTHON/
+everything app kaynak.cpp .txt
+everythingappxaml yedek.txt
+
+# Visual Studio & Build Outputs
+.vs/
+x64/
+Debug/
+Release/
+packages/
+MenuUI/bin/
+MenuUI/obj/
+everything/x64/
+everything/Debug/
+everything/Release/
+lua_engine/x64/
+lua_engine/Debug/
+lua_engine/Release/
+*.user
+*.slnLaunch.user
+*.aps
+*.pdb
+*.suo
+*.tlog
+*.log
+*.obj
+*.ipdb
+*.iobj
+*.exp
+*.ilk
+imgui.ini
+
+# Large/Unused Binaries & Legacy Icons
+MenuUI/Resources/*.exe
+MenuUI/Resources/*.dll
+MenuUI/Resources/*.sys
+MenuUI/lua.dll
+MenuUI/Adsız tasarım (1).ico
+MenuUI/EverythingApp.ico
+MenuUI/skull.ico
+MenuUI/skull (2).ico
+libs/
