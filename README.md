@@ -30,7 +30,7 @@ A modern, dark-themed Windows desktop utility combining a multi-threaded C++17 m
 
 ## Download
 
-Download the latest versioned standalone executable from the **[Releases](../../releases)** page (`NullShift-v1.0.0.exe`).
+Download the latest versioned standalone executable from the **[Releases](../../releases)** page (`NullShift-v1.0.1.exe`).
 
 ## Building from Source
 
@@ -40,7 +40,7 @@ Download the latest versioned standalone executable from the **[Releases](../../
 - WinDivert 2.2.2 (`windivert.h` in `include/`, `WinDivert.lib` in `libs/x64/`)
 
 ### Build Steps
-1. Build `everything/everything.vcxproj` in `Release | x64` and copy `everything/x64/Release/everything.exe` to `MenuUI/Resources/nullshift_core.exe`.
+1. Build `NullShift/NullShift.vcxproj` in `Release | x64` and copy `NullShift/x64/Release/NullShift.exe` to `MenuUI/Resources/nullshift_core.exe`.
 2. Build `MenuUI/MenuUI.csproj` in `Release | Any CPU`.
 3. Output standalone executable is generated at `MenuUI/bin/Release/NullShift.exe`.
 

@@ -2494,7 +2494,7 @@ namespace MenuUI
                     try
                     {
                         using (var pipeServer = new NamedPipeServerStream(
-                            "EverythingPipe",
+                            "NullShiftPipe",
                             PipeDirection.Out,
                             1,
                             PipeTransmissionMode.Byte,

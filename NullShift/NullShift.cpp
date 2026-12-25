@@ -141,7 +141,7 @@ DWORD GetTargetProcessId(const std::wstring& processName) {
 bool SendScriptToLuaDll(const std::string& scriptContent) {
     HANDLE hPipe;
 
-    hPipe = CreateFile(TEXT("\\\\.\\pipe\\EverythingLuaPipe"), GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
+    hPipe = CreateFile(TEXT("\\\\.\\pipe\\NullShiftLuaPipe"), GENERIC_WRITE, 0, NULL, OPEN_EXISTING, 0, NULL);
 
     if (hPipe != INVALID_HANDLE_VALUE) {
         DWORD dwWritten;

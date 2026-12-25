@@ -114,12 +114,6 @@
     <None Include="App.config" />
   </ItemGroup>
   <ItemGroup>
-    <Resource Include="Adsız tasarım %281%29.ico" />
-  </ItemGroup>
-  <ItemGroup>
-    <Resource Include="EverythingApp.ico" />
-  </ItemGroup>
-  <ItemGroup>
     <EmbeddedResource Include="lua.dll" />
     <Resource Include="soul.ico" />
   </ItemGroup>

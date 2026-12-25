@@ -82,7 +82,7 @@ void ExecuteScript(const std::string& script) {
 DWORD WINAPI PipeListener(LPVOID ) {
     InitializeOffsets();
 
-    LPCWSTR pipeName = L"\\\\.\\pipe\\EverythingLuaPipe";
+    LPCWSTR pipeName = L"\\\\.\\pipe\\NullShiftLuaPipe";
     SECURITY_DESCRIPTOR sd{};
     InitializeSecurityDescriptor(&sd, SECURITY_DESCRIPTOR_REVISION);
     SetSecurityDescriptorDacl(&sd, TRUE, NULL, FALSE);
