@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.IO.Pipes;
 using System.Linq;
 using System.Reflection;
@@ -226,6 +227,9 @@ namespace MenuUI
         private const string RegistryKeyPath = @"Software\NullShift";
         private string currentTheme = "Dark";
         private bool isAlwaysOnTop = false;
+        private bool isVulkanLayerEnabled = false;
+        private MemoryMappedFile vulkanConfigMmf = null;
+        private string vulkanLayerManifestPath = null;
         private string lagSfxDir = null;
         private Button activeTabButton = null;
         private DispatcherTimer liveValueTimer;
@@ -923,6 +927,7 @@ namespace MenuUI
                 if (isVisualFxEnabled)
                 {
                     RestoreDefaultVisualFx();
+                UnregisterVulkanLayer();
                     isVisualFxEnabled = false;
                 }
 
@@ -3473,6 +3478,7 @@ namespace MenuUI
         {
             if (suppressVisualEvents || !IsLoaded) return;
             if (isVisualFxEnabled) ApplyCurrentVisualFx();
+            UpdateVulkanSharedConfig();
         }
 
         private void VisualCombo_Changed(object sender, SelectionChangedEventArgs e)
@@ -3738,6 +3744,243 @@ namespace MenuUI
             {
                 ReleaseDC(IntPtr.Zero, hdc);
             }
+        }
+
+        [StructLayout(LayoutKind.Sequential, Pack = 1)]
+        private struct NullShiftVulkanSharedConfig
+        {
+            public uint magic;
+            public uint enabled;
+            public uint featFillModeNonSolid;
+            public uint featWideLines;
+            public uint featDepthClamp;
+            public uint featDepthBiasClamp;
+            public uint featSamplerAnisotropy;
+            public uint featSampleRateShading;
+            public uint featLogicOp;
+            public uint featAlphaToOne;
+            public int polygonMode;
+            public int cullMode;
+            public int frontFace;
+            public float lineWidth;
+            public int depthClampMode;
+            public int depthTestMode;
+            public int depthWriteMode;
+            public uint rasterizerDiscard;
+            public uint depthBiasEnable;
+            public float depthBiasConstant;
+            public float depthBiasSlope;
+            public uint colorWriteMask;
+            public int logicOpMode;
+            public uint sampleShadingEnable;
+            public float minSampleShading;
+            public uint alphaToCoverage;
+        }
+
+        private void ToggleVulkanLayer_Click(object sender, RoutedEventArgs e)
+        {
+            if (!isVulkanLayerEnabled)
+            {
+                if (RegisterVulkanLayer())
+                {
+                    isVulkanLayerEnabled = true;
+                    VulkanLayerToggleBtn.Content = "LAYER: ON";
+                    VulkanLayerToggleBtn.Background = (Brush)new BrushConverter().ConvertFrom("#10B981");
+                    VulkanLayerToggleBtn.Foreground = (Brush)new BrushConverter().ConvertFrom("#09090B");
+                    TxtVulkanLayerStatus.Text = "Layer: ACTIVE (HKCU ImplicitLayers — launch Vulkan app)";
+                    UpdateVulkanSharedConfig();
+                    AddLog("[VULKAN LAYER] VK_LAYER_NULLSHIFT_override registered and active.");
+                }
+            }
+            else
+            {
+                UnregisterVulkanLayer();
+                isVulkanLayerEnabled = false;
+                VulkanLayerToggleBtn.Content = "LAYER: OFF";
+                VulkanLayerToggleBtn.Background = (Brush)new BrushConverter().ConvertFrom("#EF4444");
+                VulkanLayerToggleBtn.Foreground = Brushes.White;
+                TxtVulkanLayerStatus.Text = "Layer: OFF (Enable before launching Vulkan game/app)";
+                AddLog("[VULKAN LAYER] VK_LAYER_NULLSHIFT_override unregistered.");
+            }
+        }
+
+        private bool RegisterVulkanLayer()
+        {
+            try
+            {
+                string layerDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NullShift", "VulkanLayer");
+                Directory.CreateDirectory(layerDir);
+                string dllPath = Path.Combine(layerDir, "nullshift_vk_layer.dll");
+                vulkanLayerManifestPath = Path.Combine(layerDir, "nullshift_vk_layer.json");
+
+                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("MenuUI.Resources.nullshift_vk_layer.dll"))
+                {
+                    if (stream == null)
+                    {
+                        AddLog("[VULKAN LAYER ERROR] Embedded nullshift_vk_layer.dll not found.");
+                        return false;
+                    }
+                    if (!File.Exists(dllPath) || new FileInfo(dllPath).Length != stream.Length)
+                    {
+                        using (var fs = new FileStream(dllPath, FileMode.Create, FileAccess.Write, FileShare.Read))
+                        {
+                            stream.CopyTo(fs);
+                        }
+                    }
+                }
+
+                string json =
+                    "{\n" +
+                    "  \"file_format_version\": \"1.1.2\",\n" +
+                    "  \"layer\": {\n" +
+                    "    \"name\": \"VK_LAYER_NULLSHIFT_override\",\n" +
+                    "    \"type\": \"GLOBAL\",\n" +
+                    "    \"library_path\": \".\\\\nullshift_vk_layer.dll\",\n" +
+                    "    \"api_version\": \"1.3.290\",\n" +
+                    "    \"implementation_version\": \"1\",\n" +
+                    "    \"description\": \"NullShift Vulkan Device & Pipeline Override Layer\",\n" +
+                    "    \"functions\": {\n" +
+                    "      \"vkNegotiateLoaderLayerInterfaceVersion\": \"vkNegotiateLoaderLayerInterfaceVersion\",\n" +
+                    "      \"vkGetInstanceProcAddr\": \"vkGetInstanceProcAddr\",\n" +
+                    "      \"vkGetDeviceProcAddr\": \"vkGetDeviceProcAddr\"\n" +
+                    "    },\n" +
+                    "    \"disable_environment\": {\n" +
+                    "      \"DISABLE_NULLSHIFT_VK_LAYER\": \"1\"\n" +
+                    "    }\n" +
+                    "  }\n" +
+                    "}\n";
+                File.WriteAllText(vulkanLayerManifestPath, json, System.Text.Encoding.UTF8);
+
+                using (var key = Registry.CurrentUser.CreateSubKey(@"SOFTWARE\Khronos\Vulkan\ImplicitLayers"))
+                {
+                    key?.SetValue(vulkanLayerManifestPath, 0, RegistryValueKind.DWord);
+                }
+
+                if (vulkanConfigMmf == null)
+                {
+                    vulkanConfigMmf = MemoryMappedFile.CreateOrOpen("Local\\NullShiftVulkanConfig", Marshal.SizeOf(typeof(NullShiftVulkanSharedConfig)));
+                }
+                return true;
+            }
+            catch (Exception ex)
+            {
+                AddLog($"[VULKAN LAYER ERROR] {ex.Message}");
+                return false;
+            }
+        }
+
+        private void UnregisterVulkanLayer()
+        {
+            try
+            {
+                if (vulkanConfigMmf != null)
+                {
+                    try
+                    {
+                        var empty = new NullShiftVulkanSharedConfig { magic = 0x4E53564Bu, enabled = 0 };
+                        using (var acc = vulkanConfigMmf.CreateViewAccessor(0, Marshal.SizeOf(typeof(NullShiftVulkanSharedConfig))))
+                        {
+                            acc.Write(0, ref empty);
+                        }
+                    }
+                    catch { }
+                    try { vulkanConfigMmf.Dispose(); } catch { }
+                    vulkanConfigMmf = null;
+                }
+
+                if (string.IsNullOrEmpty(vulkanLayerManifestPath))
+                {
+                    vulkanLayerManifestPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NullShift", "VulkanLayer", "nullshift_vk_layer.json");
+                }
+
+                using (var key = Registry.CurrentUser.OpenSubKey(@"SOFTWARE\Khronos\Vulkan\ImplicitLayers", true))
+                {
+                    if (key != null && key.GetValue(vulkanLayerManifestPath) != null)
+                    {
+                        key.DeleteValue(vulkanLayerManifestPath, false);
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private static int GetComboIntTag(ComboBox cb, int fallback)
+        {
+            if (cb?.SelectedItem is ComboBoxItem item && item.Tag != null && int.TryParse(item.Tag.ToString(), out int val))
+            {
+                return val;
+            }
+            return fallback;
+        }
+
+        private void VulkanConfig_Changed(object sender, RoutedEventArgs e)
+        {
+            if (suppressVisualEvents || !IsLoaded) return;
+            UpdateVulkanSharedConfig();
+        }
+
+        private void VulkanCombo_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (suppressVisualEvents || !IsLoaded) return;
+            UpdateVulkanSharedConfig();
+        }
+
+        private void VulkanSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (suppressVisualEvents || !IsLoaded) return;
+            if (TxtVkLineWidth != null)
+            {
+                TxtVkLineWidth.Text = SldVkLineWidth.Value.ToString("0.0", CultureInfo.InvariantCulture);
+            }
+            UpdateVulkanSharedConfig();
+        }
+
+        private void UpdateVulkanSharedConfig()
+        {
+            if (!isVulkanLayerEnabled || vulkanConfigMmf == null) return;
+            try
+            {
+                uint mask = 0x08u;
+                if (ChkWriteR?.IsChecked == true) mask |= 0x01u;
+                if (ChkWriteG?.IsChecked == true) mask |= 0x02u;
+                if (ChkWriteB?.IsChecked == true) mask |= 0x04u;
+
+                var cfg = new NullShiftVulkanSharedConfig
+                {
+                    magic = 0x4E53564Bu,
+                    enabled = 1u,
+                    featFillModeNonSolid = ChkVkFillNonSolid?.IsChecked == true ? 1u : 0u,
+                    featWideLines = ChkVkWideLines?.IsChecked == true ? 1u : 0u,
+                    featDepthClamp = ChkVkDepthClamp?.IsChecked == true ? 1u : 0u,
+                    featDepthBiasClamp = ChkVkDepthBiasClamp?.IsChecked == true ? 1u : 0u,
+                    featSamplerAnisotropy = ChkVkAnisotropy?.IsChecked == true ? 1u : 0u,
+                    featSampleRateShading = ChkVkSampleShading?.IsChecked == true ? 1u : 0u,
+                    featLogicOp = ChkVkLogicOp?.IsChecked == true ? 1u : 0u,
+                    featAlphaToOne = ChkVkAlphaToOne?.IsChecked == true ? 1u : 0u,
+                    polygonMode = GetComboIntTag(VkPolygonModeCombo, -1),
+                    cullMode = GetComboIntTag(VkCullModeCombo, -1),
+                    frontFace = GetComboIntTag(VkFrontFaceCombo, -1),
+                    lineWidth = SldVkLineWidth != null ? (float)SldVkLineWidth.Value : 1.0f,
+                    depthClampMode = GetComboIntTag(VkDepthClampCombo, 0),
+                    depthTestMode = GetComboIntTag(VkDepthTestCombo, 0),
+                    depthWriteMode = GetComboIntTag(VkDepthWriteCombo, 0),
+                    rasterizerDiscard = ChkVkRastDiscard?.IsChecked == true ? 1u : 0u,
+                    depthBiasEnable = ChkVkDepthBias?.IsChecked == true ? 1u : 0u,
+                    depthBiasConstant = 1.25f,
+                    depthBiasSlope = 1.75f,
+                    colorWriteMask = mask,
+                    logicOpMode = GetComboIntTag(VkLogicOpCombo, -1),
+                    sampleShadingEnable = ChkVkMsaaShading?.IsChecked == true ? 1u : 0u,
+                    minSampleShading = 1.0f,
+                    alphaToCoverage = ChkVkAlphaToCov?.IsChecked == true ? 1u : 0u
+                };
+
+                using (var acc = vulkanConfigMmf.CreateViewAccessor(0, Marshal.SizeOf(typeof(NullShiftVulkanSharedConfig))))
+                {
+                    acc.Write(0, ref cfg);
+                }
+            }
+            catch { }
         }
 
         private void UpdateVulkanUniformsPreview(string tonemapOp)

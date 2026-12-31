@@ -22,6 +22,9 @@ NullShift/Release/
 lua_engine/x64/
 lua_engine/Debug/
 lua_engine/Release/
+vk_layer/x64/
+vk_layer/Debug/
+vk_layer/Release/
 *.user
 *.slnLaunch.user
 *.aps

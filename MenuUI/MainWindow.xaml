@@ -322,7 +322,7 @@
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                         <TextBlock Text="◈" Foreground="{DynamicResource AccentPrimary}" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0"/>
                         <TextBlock Text="NULLSHIFT" Foreground="{DynamicResource TextPrimary}" FontFamily="Segoe UI" FontWeight="Bold" FontSize="13.5" VerticalAlignment="Center"/>
-                        <TextBlock Text="v1.1.0" Foreground="{DynamicResource TextMuted}" FontFamily="Consolas" FontSize="10" VerticalAlignment="Center" Margin="6,2,0,0"/>
+                        <TextBlock Text="v1.2.0" Foreground="{DynamicResource TextMuted}" FontFamily="Consolas" FontSize="10" VerticalAlignment="Center" Margin="6,2,0,0"/>
                         <Border Background="{DynamicResource AccentBadgeBg}" CornerRadius="4" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
                             <TextBlock x:Name="ThemeBadgeText" Text="PURE DARK" Foreground="{DynamicResource TextSecondary}" FontFamily="Segoe UI" FontSize="9" FontWeight="Bold"/>
                         </Border>
@@ -986,6 +986,179 @@
                                     </StackPanel>
                                 </Border>
                             </Grid>
+
+                            <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,10,0,0">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                                            <TextBlock Text="VULKAN IMPLICIT LAYER — DEVICE &amp; PIPELINE OVERRIDE" Foreground="#F59E0B" FontFamily="Segoe UI" FontSize="11.5" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock x:Name="TxtVulkanLayerStatus" Text="Layer: OFF (Enable before launching Vulkan game/app)" Foreground="{DynamicResource TextMuted}" FontSize="9.5" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <Button Grid.Column="1" x:Name="VulkanLayerToggleBtn" Content="LAYER: OFF" Padding="12,0" Height="26" Background="#EF4444" Foreground="White" FontWeight="Bold" Click="ToggleVulkanLayer_Click"/>
+                                    </Grid>
+
+                                    <TextBlock Text="VkPhysicalDeviceFeatures (Force-Enable on vkCreateDevice)" Foreground="{DynamicResource AccentPrimary}" FontSize="10.5" FontWeight="SemiBold" Margin="0,0,0,6"/>
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="22"/>
+                                            <RowDefinition Height="22"/>
+                                        </Grid.RowDefinitions>
+                                        <CheckBox x:Name="ChkVkFillNonSolid" Grid.Row="0" Grid.Column="0" Content="fillModeNonSolid" IsChecked="True" Checked="VulkanConfig_Changed" Unchecked="VulkanConfig_Changed"/>
+                                        <CheckBox x:Name="ChkVkWideLines" Grid.Row="0" Grid.Column="1" Content="wideLines" IsChecked="True" Checked="VulkanConfig_Changed" Unchecked="VulkanConfig_Changed"/>
+                                        <CheckBox x:Name="ChkVkDepthClamp" Grid.Row="0" Grid.Column="2" Content="depthClamp" IsChecked="True" Checked="VulkanConfig_Changed" Unchecked="VulkanConfig_Changed"/>
+                                        <CheckBox x:Name="ChkVkDepthBiasClamp" Grid.Row="0" Grid.Column="3" Content="depthBiasClamp" IsChecked="True" Checked="VulkanConfig_Changed" Unchecked="VulkanConfig_Changed"/>
+                                        <CheckBox x:Name="ChkVkAnisotropy" Grid.Row="1" Grid.Column="0" Content="samplerAnisotropy" IsChecked="True" Checked="VulkanConfig_Changed" Unchecked="VulkanConfig_Changed"/>
+                                        <CheckBox x:Name="ChkVkSampleShading" Grid.Row="1" Grid.Column="1" Content="sampleRateShading" IsChecked="True" Checked="VulkanConfig_Changed" Unchecked="VulkanConfig_Changed"/>
+                                        <CheckBox x:Name="ChkVkLogicOp" Grid.Row="1" Grid.Column="2" Content="logicOp" IsChecked="True" Checked="VulkanConfig_Changed" Unchecked="VulkanConfig_Changed"/>
+                                        <CheckBox x:Name="ChkVkAlphaToOne" Grid.Row="1" Grid.Column="3" Content="alphaToOne" IsChecked="False" Checked="VulkanConfig_Changed" Unchecked="VulkanConfig_Changed"/>
+                                    </Grid>
+
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="12"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+
+                                        <StackPanel Grid.Column="0">
+                                            <TextBlock Text="RASTERIZATION STATE" Foreground="{DynamicResource TextMuted}" FontSize="10" FontWeight="Bold" Margin="0,0,0,6"/>
+
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="86"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="Polygon Mode" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                                <ComboBox x:Name="VkPolygonModeCombo" Grid.Column="1" SelectedIndex="0" SelectionChanged="VulkanCombo_Changed">
+                                                    <ComboBoxItem Content="App Default" Tag="-1"/>
+                                                    <ComboBoxItem Content="VK_POLYGON_MODE_FILL (Solid)" Tag="0"/>
+                                                    <ComboBoxItem Content="VK_POLYGON_MODE_LINE (Wireframe)" Tag="1"/>
+                                                    <ComboBoxItem Content="VK_POLYGON_MODE_POINT (Vertices)" Tag="2"/>
+                                                </ComboBox>
+                                            </Grid>
+
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="86"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="Cull Mode" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                                <ComboBox x:Name="VkCullModeCombo" Grid.Column="1" SelectedIndex="0" SelectionChanged="VulkanCombo_Changed">
+                                                    <ComboBoxItem Content="App Default" Tag="-1"/>
+                                                    <ComboBoxItem Content="VK_CULL_MODE_NONE" Tag="0"/>
+                                                    <ComboBoxItem Content="VK_CULL_MODE_FRONT_BIT" Tag="1"/>
+                                                    <ComboBoxItem Content="VK_CULL_MODE_BACK_BIT" Tag="2"/>
+                                                    <ComboBoxItem Content="VK_CULL_MODE_FRONT_AND_BACK" Tag="3"/>
+                                                </ComboBox>
+                                            </Grid>
+
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="86"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="Front Face" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                                <ComboBox x:Name="VkFrontFaceCombo" Grid.Column="1" SelectedIndex="0" SelectionChanged="VulkanCombo_Changed">
+                                                    <ComboBoxItem Content="App Default" Tag="-1"/>
+                                                    <ComboBoxItem Content="COUNTER_CLOCKWISE" Tag="0"/>
+                                                    <ComboBoxItem Content="CLOCKWISE" Tag="1"/>
+                                                </ComboBox>
+                                            </Grid>
+
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="86"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                    <ColumnDefinition Width="36"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="Line Width" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                                <Slider x:Name="SldVkLineWidth" Grid.Column="1" Minimum="1.0" Maximum="10.0" Value="1.0" TickFrequency="0.5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VulkanSlider_ValueChanged"/>
+                                                <TextBlock x:Name="TxtVkLineWidth" Grid.Column="2" Text="1.0" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                            </Grid>
+
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                                <CheckBox x:Name="ChkVkDepthBias" Content="Depth Bias" Margin="0,0,12,0" Checked="VulkanConfig_Changed" Unchecked="VulkanConfig_Changed"/>
+                                                <CheckBox x:Name="ChkVkRastDiscard" Content="Rasterizer Discard" Checked="VulkanConfig_Changed" Unchecked="VulkanConfig_Changed"/>
+                                            </StackPanel>
+                                        </StackPanel>
+
+                                        <StackPanel Grid.Column="2">
+                                            <TextBlock Text="DEPTH, BLEND &amp; MULTISAMPLE" Foreground="{DynamicResource TextMuted}" FontSize="10" FontWeight="Bold" Margin="0,0,0,6"/>
+
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="86"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="Depth Test" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                                <ComboBox x:Name="VkDepthTestCombo" Grid.Column="1" SelectedIndex="0" SelectionChanged="VulkanCombo_Changed">
+                                                    <ComboBoxItem Content="App Default" Tag="0"/>
+                                                    <ComboBoxItem Content="Force ON" Tag="1"/>
+                                                    <ComboBoxItem Content="Force OFF (See-Through)" Tag="2"/>
+                                                </ComboBox>
+                                            </Grid>
+
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="86"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="Depth Write" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                                <ComboBox x:Name="VkDepthWriteCombo" Grid.Column="1" SelectedIndex="0" SelectionChanged="VulkanCombo_Changed">
+                                                    <ComboBoxItem Content="App Default" Tag="0"/>
+                                                    <ComboBoxItem Content="Force ON" Tag="1"/>
+                                                    <ComboBoxItem Content="Force OFF" Tag="2"/>
+                                                </ComboBox>
+                                            </Grid>
+
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="86"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="Depth Clamp" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                                <ComboBox x:Name="VkDepthClampCombo" Grid.Column="1" SelectedIndex="0" SelectionChanged="VulkanCombo_Changed">
+                                                    <ComboBoxItem Content="App Default" Tag="0"/>
+                                                    <ComboBoxItem Content="Force ON" Tag="1"/>
+                                                    <ComboBoxItem Content="Force OFF" Tag="2"/>
+                                                </ComboBox>
+                                            </Grid>
+
+                                            <Grid Margin="0,0,0,6">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="86"/>
+                                                    <ColumnDefinition Width="*"/>
+                                                </Grid.ColumnDefinitions>
+                                                <TextBlock Text="Logic Op" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                                <ComboBox x:Name="VkLogicOpCombo" Grid.Column="1" SelectedIndex="0" SelectionChanged="VulkanCombo_Changed">
+                                                    <ComboBoxItem Content="App Default" Tag="-1"/>
+                                                    <ComboBoxItem Content="VK_LOGIC_OP_INVERT" Tag="10"/>
+                                                    <ComboBoxItem Content="VK_LOGIC_OP_XOR" Tag="6"/>
+                                                    <ComboBoxItem Content="VK_LOGIC_OP_COPY_INVERTED" Tag="12"/>
+                                                    <ComboBoxItem Content="VK_LOGIC_OP_NAND" Tag="14"/>
+                                                    <ComboBoxItem Content="VK_LOGIC_OP_NOR" Tag="8"/>
+                                                    <ComboBoxItem Content="VK_LOGIC_OP_EQUIVALENT" Tag="9"/>
+                                                </ComboBox>
+                                            </Grid>
+
+                                            <StackPanel Orientation="Horizontal" Margin="0,2,0,0">
+                                                <CheckBox x:Name="ChkVkMsaaShading" Content="Sample Shading" Margin="0,0,12,0" Checked="VulkanConfig_Changed" Unchecked="VulkanConfig_Changed"/>
+                                                <CheckBox x:Name="ChkVkAlphaToCov" Content="Alpha-to-Coverage" Checked="VulkanConfig_Changed" Unchecked="VulkanConfig_Changed"/>
+                                            </StackPanel>
+                                        </StackPanel>
+                                    </Grid>
+                                </StackPanel>
+                            </Border>
                         </StackPanel>
                     </ScrollViewer>
 
