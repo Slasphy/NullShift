@@ -3207,7 +3207,12 @@ namespace MenuUI
 
         private async void LiveValueTimer_Tick(object sender, EventArgs e)
         {
-            if (isClosing || isReadingLive) return;
+            if (isClosing) return;
+            if (isDx9ProxyActive && VisualTab.Visibility == Visibility.Visible)
+            {
+                PollLiveGfxTelemetry();
+            }
+            if (isReadingLive) return;
             bool coordVisible = CoordTab.Visibility == Visibility.Visible;
             bool memVisible = MemoryTab.Visibility == Visibility.Visible;
             if (!coordVisible && !memVisible) return;
@@ -3807,6 +3812,8 @@ namespace MenuUI
             public uint sampleShadingEnable;
             public float minSampleShading;
             public uint alphaToCoverage;
+            public uint liveApiFlags;
+            public uint liveDrawCalls;
         }
 
         private void ToggleVulkanLayer_Click(object sender, RoutedEventArgs e)
@@ -3836,13 +3843,29 @@ namespace MenuUI
             }
         }
 
+        private void PollLiveGfxTelemetry()
+        {
+            if (!isDx9ProxyActive || vulkanConfigMmf == null || TxtVulkanLayerStatus == null) return;
+            try
+            {
+                using (var acc = vulkanConfigMmf.CreateViewAccessor(0, Marshal.SizeOf(typeof(NullShiftVulkanSharedConfig))))
+                {
+                    acc.Read(0, out NullShiftVulkanSharedConfig live);
+                    string api = (live.liveApiFlags == 3u) ? "DX11+DX9" : (live.liveApiFlags == 2u ? "DX11" : (live.liveApiFlags == 1u ? "DX9" : "NO DX9/11"));
+                    string vk = isVulkanLayerEnabled ? "Vulkan: ON" : "Vulkan: OFF";
+                    TxtVulkanLayerStatus.Text = $"{vk}  |  {api} LIVE ({deployedDx9ProxyPath}) — {live.liveDrawCalls} draws";
+                }
+            }
+            catch { }
+        }
+
         private void UpdateGfxBridgeStatusText()
         {
             if (TxtVulkanLayerStatus == null) return;
             string vk = isVulkanLayerEnabled ? "Vulkan: ON" : "Vulkan: OFF";
             string dx9 = isDx9ProxyActive && !string.IsNullOrEmpty(deployedDx9ProxyPath)
-                ? $"DX9 Live: ATTACHED ({deployedDx9ProxyPath})"
-                : "DX9 Live: Not attached";
+                ? $"DX11/9 Live: ATTACHED ({deployedDx9ProxyPath})"
+                : "DX11/9 Live: Not attached";
             TxtVulkanLayerStatus.Text = $"{vk}  |  {dx9}";
         }
 
@@ -3889,15 +3912,16 @@ namespace MenuUI
             return null;
         }
 
-        private static bool ProcessHasD3D9Loaded(int pid)
+        private static int DetectProcessGfxApiMask(int pid)
         {
             IntPtr hProc = IntPtr.Zero;
+            int mask = 0;
             try
             {
                 hProc = OpenProcess(0x0410u, false, pid);
-                if (hProc == IntPtr.Zero) return false;
+                if (hProc == IntPtr.Zero) return 0;
                 IntPtr[] mods = new IntPtr[512];
-                if (!EnumProcessModulesEx(hProc, mods, (uint)(mods.Length * IntPtr.Size), out uint needed, 0x03u)) return false;
+                if (!EnumProcessModulesEx(hProc, mods, (uint)(mods.Length * IntPtr.Size), out uint needed, 0x03u)) return 0;
                 int count = Math.Min(mods.Length, (int)(needed / IntPtr.Size));
                 var sb = new System.Text.StringBuilder(260);
                 for (int i = 0; i < count; i++)
@@ -3905,7 +3929,10 @@ namespace MenuUI
                     sb.Clear();
                     if (GetModuleBaseName(hProc, mods[i], sb, (uint)sb.Capacity) > 0)
                     {
-                        if (string.Equals(sb.ToString(), "d3d9.dll", StringComparison.OrdinalIgnoreCase)) return true;
+                        string mod = sb.ToString();
+                        if (string.Equals(mod, "d3d9.dll", StringComparison.OrdinalIgnoreCase)) mask |= 1;
+                        else if (string.Equals(mod, "d3d11.dll", StringComparison.OrdinalIgnoreCase)) mask |= 2;
+                        else if (string.Equals(mod, "vulkan-1.dll", StringComparison.OrdinalIgnoreCase)) mask |= 4;
                     }
                 }
             }
@@ -3914,7 +3941,7 @@ namespace MenuUI
             {
                 if (hProc != IntPtr.Zero) CloseHandle(hProc);
             }
-            return false;
+            return mask;
         }
 
         private static bool ExtractEmbeddedTo(string resourceName, string destPath)
@@ -3972,7 +3999,7 @@ namespace MenuUI
                 Directory.CreateDirectory(liveDir);
 
                 string dllRes = is64 ? "MenuUI.Resources.nullshift_d3d9_x64.dll" : "MenuUI.Resources.nullshift_d3d9_x86.dll";
-                string dllPath = Path.Combine(liveDir, is64 ? "nullshift_d3d9_x64.dll" : "nullshift_d3d9_x86.dll");
+                string dllPath = Path.Combine(liveDir, is64 ? "nullshift_gfx_v15_x64.dll" : "nullshift_gfx_v15_x86.dll");
                 if (!ExtractEmbeddedTo(dllRes, dllPath))
                 {
                     AddLog($"[DX9 LIVE ERROR] Embedded resource {dllRes} missing.");
@@ -4054,12 +4081,14 @@ namespace MenuUI
                         if (exePath.StartsWith(winDir, StringComparison.OrdinalIgnoreCase)) continue;
 
                         bool is64 = IsExe64Bit(exePath);
-                        bool hasDx9 = ProcessHasD3D9Loaded(p.Id);
+                        int apiMask = DetectProcessGfxApiMask(p.Id);
+                        bool hasDx = (apiMask & 3) != 0;
                         string exeName = Path.GetFileName(exePath);
                         string title = string.IsNullOrWhiteSpace(p.MainWindowTitle) ? "" : $" — {p.MainWindowTitle}";
-                        if (title.Length > 28) title = title.Substring(0, 28) + "...";
-                        string tag = hasDx9 ? $"[DX9 {(is64 ? "x64" : "x86")}]" : $"[{(is64 ? "x64" : "x86")}]";
-                        runningList.Add(Tuple.Create(hasDx9, $"{tag} {exeName}{title}", p.Id, exeName, is64));
+                        if (title.Length > 26) title = title.Substring(0, 26) + "...";
+                        string apiLabel = (apiMask & 3) == 3 ? "DX11+9 " : ((apiMask & 2) != 0 ? "DX11 " : ((apiMask & 1) != 0 ? "DX9 " : ((apiMask & 4) != 0 ? "VK " : "")));
+                        string tag = $"[{apiLabel}{(is64 ? "x64" : "x86")}]";
+                        runningList.Add(Tuple.Create(hasDx, $"{tag} {exeName}{title}", p.Id, exeName, is64));
                     }
                     catch { }
                     finally { try { p.Dispose(); } catch { } }
@@ -4319,6 +4348,9 @@ namespace MenuUI
 
                 using (var acc = vulkanConfigMmf.CreateViewAccessor(0, Marshal.SizeOf(typeof(NullShiftVulkanSharedConfig))))
                 {
+                    acc.Read(0, out NullShiftVulkanSharedConfig prev);
+                    cfg.liveApiFlags = prev.liveApiFlags;
+                    cfg.liveDrawCalls = prev.liveDrawCalls;
                     acc.Write(0, ref cfg);
                 }
             }
