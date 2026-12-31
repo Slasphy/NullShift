@@ -55,6 +55,9 @@ namespace MenuUI
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern IntPtr OpenProcess(uint processAccess, bool bInheritHandle, int processId);
 
+        [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, System.Text.StringBuilder lpExeName, ref int lpdwSize);
+
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool CloseHandle(IntPtr hObject);
 
@@ -3837,18 +3840,33 @@ namespace MenuUI
             }
         }
 
-        private void InstallDx9Proxy_Click(object sender, RoutedEventArgs e)
+        private static string TryGetProcessExePath(Process proc)
+        {
+            IntPtr hProc = IntPtr.Zero;
+            try
+            {
+                hProc = OpenProcess(0x1000u, false, proc.Id);
+                if (hProc == IntPtr.Zero) return null;
+                var sb = new System.Text.StringBuilder(1024);
+                int size = sb.Capacity;
+                if (QueryFullProcessImageName(hProc, 0, sb, ref size))
+                {
+                    return sb.ToString();
+                }
+            }
+            catch { }
+            finally
+            {
+                if (hProc != IntPtr.Zero) CloseHandle(hProc);
+            }
+            return null;
+        }
+
+        private void DeployDx9ProxyToExe(string exePath)
         {
             try
             {
-                var dlg = new OpenFileDialog
-                {
-                    Title = "Select DirectX 9 Game / Application Executable",
-                    Filter = "Executable (*.exe)|*.exe"
-                };
-                if (dlg.ShowDialog() != true) return;
-
-                string exePath = dlg.FileName;
+                if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return;
                 string gameDir = Path.GetDirectoryName(exePath);
                 bool is64 = IsExe64Bit(exePath);
                 string resName = is64 ? "MenuUI.Resources.nullshift_d3d9_x64.dll" : "MenuUI.Resources.nullshift_d3d9_x86.dll";
@@ -3869,10 +3887,107 @@ namespace MenuUI
 
                 deployedDx9ProxyPath = destDll;
                 isDx9ProxyActive = true;
+                RegSet("LastDx9ProxyPath", destDll);
                 EnsureGfxSharedMemory();
                 UpdateVulkanSharedConfig();
                 UpdateGfxBridgeStatusText();
-                AddLog($"[DX9 PROXY] Deployed {(is64 ? "x64" : "x86")} d3d9.dll -> {destDll}. Launch the game to toggle overrides live!");
+                AddLog($"[DX9 PROXY] Deployed {(is64 ? "x64" : "x86")} d3d9.dll -> {destDll}. Restart target app if already running.");
+            }
+            catch (Exception ex)
+            {
+                AddLog($"[DX9 PROXY ERROR] {ex.Message}");
+            }
+        }
+
+        private void InstallDx9Proxy_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var menu = new ContextMenu
+                {
+                    Background = (Brush)TryFindResource("BgCard") ?? Brushes.Black,
+                    BorderBrush = (Brush)TryFindResource("BorderSubtle") ?? Brushes.Gray,
+                    BorderThickness = new Thickness(1)
+                };
+
+                var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var runningList = new List<Tuple<string, string, string>>();
+                int selfPid = Process.GetCurrentProcess().Id;
+                string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+
+                foreach (var p in Process.GetProcesses())
+                {
+                    try
+                    {
+                        if (p.Id == selfPid || p.MainWindowHandle == IntPtr.Zero) continue;
+                        string exePath = TryGetProcessExePath(p);
+                        if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) continue;
+                        if (exePath.StartsWith(winDir, StringComparison.OrdinalIgnoreCase)) continue;
+                        if (!seenDirs.Add(exePath)) continue;
+
+                        string arch = IsExe64Bit(exePath) ? "x64" : "x86";
+                        string exeName = Path.GetFileName(exePath);
+                        string title = string.IsNullOrWhiteSpace(p.MainWindowTitle) ? "" : $" — {p.MainWindowTitle}";
+                        if (title.Length > 32) title = title.Substring(0, 32) + "...";
+                        runningList.Add(Tuple.Create($"[{arch}] {exeName}{title}", exePath, exeName));
+                    }
+                    catch { }
+                    finally { try { p.Dispose(); } catch { } }
+                }
+
+                runningList.Sort((a, b) => string.Compare(a.Item3, b.Item3, StringComparison.OrdinalIgnoreCase));
+
+                if (runningList.Count == 0)
+                {
+                    menu.Items.Add(new MenuItem
+                    {
+                        Header = "No running desktop apps detected",
+                        IsEnabled = false,
+                        Foreground = (Brush)TryFindResource("TextMuted") ?? Brushes.Gray
+                    });
+                }
+                else
+                {
+                    foreach (var entry in runningList)
+                    {
+                        string targetPath = entry.Item2;
+                        var mi = new MenuItem
+                        {
+                            Header = entry.Item1,
+                            Foreground = (Brush)TryFindResource("TextPrimary") ?? Brushes.White,
+                            Background = Brushes.Transparent,
+                            ToolTip = targetPath
+                        };
+                        mi.Click += (s2, e2) => DeployDx9ProxyToExe(targetPath);
+                        menu.Items.Add(mi);
+                    }
+                }
+
+                menu.Items.Add(new Separator());
+                var browseItem = new MenuItem
+                {
+                    Header = "📁 Browse .exe manually...",
+                    Foreground = (Brush)TryFindResource("AccentPrimary") ?? Brushes.Cyan,
+                    FontWeight = FontWeights.SemiBold,
+                    Background = Brushes.Transparent
+                };
+                browseItem.Click += (s2, e2) =>
+                {
+                    var dlg = new OpenFileDialog
+                    {
+                        Title = "Select DirectX 9 Game / Application Executable",
+                        Filter = "Executable (*.exe)|*.exe"
+                    };
+                    if (dlg.ShowDialog() == true)
+                    {
+                        DeployDx9ProxyToExe(dlg.FileName);
+                    }
+                };
+                menu.Items.Add(browseItem);
+
+                menu.PlacementTarget = BtnDx9Install;
+                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
+                menu.IsOpen = true;
             }
             catch (Exception ex)
             {
