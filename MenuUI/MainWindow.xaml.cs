@@ -3241,7 +3241,7 @@ namespace MenuUI
         private async void LiveValueTimer_Tick(object sender, EventArgs e)
         {
             if (isClosing) return;
-            if (isDx9ProxyActive)
+            if (isDx9ProxyActive || isVulkanLayerEnabled)
             {
                 PollLiveGfxTelemetry();
             }
@@ -3878,8 +3878,8 @@ namespace MenuUI
 
         private void PollLiveGfxTelemetry()
         {
-            if (!isDx9ProxyActive) return;
-            if (attachedGfxPid > 0)
+            if (!isDx9ProxyActive && !isVulkanLayerEnabled) return;
+            if (isDx9ProxyActive && attachedGfxPid > 0)
             {
                 bool exited = false;
                 try
@@ -3915,10 +3915,12 @@ namespace MenuUI
                     if ((live.liveApiFlags & 2u) != 0) apis.Add("DX11");
                     if ((live.liveApiFlags & 1u) != 0) apis.Add("DX9");
                     if ((live.liveApiFlags & 4u) != 0) apis.Add("OpenGL");
+                    if ((live.liveApiFlags & 16u) != 0) apis.Add("Vulkan");
                     if ((live.liveApiFlags & 8u) != 0) apis.Add("DX12");
                     string api = apis.Count > 0 ? string.Join("+", apis) : "SCANNING";
                     string vk = isVulkanLayerEnabled ? "Vulkan: ON" : "Vulkan: OFF";
-                    TxtVulkanLayerStatus.Text = $"{vk}  |  {api} LIVE ({deployedDx9ProxyPath}) — {live.liveDrawCalls} draws";
+                    string targetTxt = !string.IsNullOrEmpty(deployedDx9ProxyPath) ? $" ({deployedDx9ProxyPath})" : "";
+                    TxtVulkanLayerStatus.Text = $"{vk}  |  {api} LIVE{targetTxt} — {live.liveDrawCalls} draws";
                 }
             }
             catch { }
@@ -4100,7 +4102,7 @@ namespace MenuUI
                 Directory.CreateDirectory(liveDir);
 
                 string dllRes = is64 ? "MenuUI.Resources.nullshift_d3d9_x64.dll" : "MenuUI.Resources.nullshift_d3d9_x86.dll";
-                string dllPath = Path.Combine(liveDir, is64 ? "nullshift_gfx_v180_x64.dll" : "nullshift_gfx_v180_x86.dll");
+                string dllPath = Path.Combine(liveDir, is64 ? "nullshift_gfx_v181_x64.dll" : "nullshift_gfx_v181_x86.dll");
                 if (!ExtractEmbeddedTo(dllRes, dllPath))
                 {
                     AddLog($"[DX9 LIVE ERROR] Embedded resource {dllRes} missing.");

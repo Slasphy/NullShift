@@ -228,6 +228,10 @@ typedef void (VKAPI_CALL* PFN_vkGetPhysicalDeviceFeatures)(VkPhysicalDevice, VkP
 typedef VkResult (VKAPI_CALL* PFN_vkCreateDevice)(VkPhysicalDevice, const VkDeviceCreateInfo*, const void*, VkDevice*);
 typedef void (VKAPI_CALL* PFN_vkDestroyDevice)(VkDevice, const void*);
 typedef VkResult (VKAPI_CALL* PFN_vkCreateGraphicsPipelines)(VkDevice, VkPipelineCache, uint32_t, const VkGraphicsPipelineCreateInfo*, const void*, VkPipeline*);
+typedef void (VKAPI_CALL* PFN_vkDestroyPipeline)(VkDevice, VkPipeline, const void*);
+typedef void (VKAPI_CALL* PFN_vkCmdBindPipeline)(VkCommandBuffer, int32_t, VkPipeline);
+typedef void (VKAPI_CALL* PFN_vkCmdDraw)(VkCommandBuffer, uint32_t, uint32_t, uint32_t, uint32_t);
+typedef void (VKAPI_CALL* PFN_vkCmdDrawIndexed)(VkCommandBuffer, uint32_t, uint32_t, uint32_t, int32_t, uint32_t);
 
 struct VkLayerInstanceLink {
     VkLayerInstanceLink* pNext;
@@ -298,6 +302,8 @@ struct NullShiftVulkanSharedConfig {
     uint32_t sampleShadingEnable;
     float minSampleShading;
     uint32_t alphaToCoverage;
+    uint32_t liveApiFlags;
+    uint32_t liveDrawCalls;
 };
 #pragma pack(pop)
 
@@ -307,36 +313,74 @@ struct InstanceDispatch {
     PFN_vkGetPhysicalDeviceFeatures getPhysicalDeviceFeatures;
 };
 
+struct TwinPipelines {
+    VkPipeline wireframe = 0;
+    VkPipeline seeThrough = 0;
+    VkPipeline noCull = 0;
+};
+
 struct DeviceDispatch {
     PFN_vkGetDeviceProcAddr getDeviceProcAddr;
     PFN_vkDestroyDevice destroyDevice;
     PFN_vkCreateGraphicsPipelines createGraphicsPipelines;
+    PFN_vkDestroyPipeline destroyPipeline;
+    PFN_vkCmdBindPipeline cmdBindPipeline;
+    PFN_vkCmdDraw cmdDraw;
+    PFN_vkCmdDrawIndexed cmdDrawIndexed;
     VkPhysicalDeviceFeatures supportedFeatures;
 };
 
 static std::mutex g_mutex;
 static std::unordered_map<void*, InstanceDispatch> g_instanceDispatch;
 static std::unordered_map<void*, DeviceDispatch> g_deviceDispatch;
+static std::unordered_map<VkPipeline, TwinPipelines> g_twinPipelines;
+static NullShiftVulkanSharedConfig g_liveCfg{};
+static volatile LONG g_liveCfgValid = 0;
+static volatile LONG g_vkDrawCounter = 0;
+static DWORD g_lastSyncTick = 0;
 
 static void* GetDispatchKey(void* obj) {
     return *(void**)obj;
 }
 
 static bool ReadSharedConfig(NullShiftVulkanSharedConfig& outCfg) {
-    HANDLE hMap = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\NullShiftVulkanConfig");
+    bool canWrite = true;
+    HANDLE hMap = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, L"Local\\NullShiftVulkanConfig");
+    if (!hMap) hMap = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, L"Global\\NullShiftVulkanConfig");
     if (!hMap) {
-        hMap = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\NullShiftVulkanConfig");
+        canWrite = false;
+        hMap = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\NullShiftVulkanConfig");
+        if (!hMap) hMap = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\NullShiftVulkanConfig");
     }
     if (!hMap) return false;
-    const void* view = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, sizeof(NullShiftVulkanSharedConfig));
+    NullShiftVulkanSharedConfig* view = (NullShiftVulkanSharedConfig*)MapViewOfFile(hMap, canWrite ? (FILE_MAP_READ | FILE_MAP_WRITE) : FILE_MAP_READ, 0, 0, sizeof(NullShiftVulkanSharedConfig));
     bool ok = false;
     if (view) {
-        std::memcpy(&outCfg, view, sizeof(NullShiftVulkanSharedConfig));
+        if (view->magic == 0x4E53564Bu) {
+            if (canWrite) {
+                view->liveApiFlags |= 16u;
+                view->liveDrawCalls = (uint32_t)InterlockedCompareExchange(&g_vkDrawCounter, 0, 0);
+            }
+            std::memcpy(&outCfg, view, sizeof(NullShiftVulkanSharedConfig));
+            ok = (outCfg.enabled == 1u);
+        }
         UnmapViewOfFile(view);
-        ok = (outCfg.magic == 0x4E53564Bu && outCfg.enabled != 0);
     }
     CloseHandle(hMap);
     return ok;
+}
+
+static void RefreshLiveConfigThrottled() {
+    DWORD now = GetTickCount();
+    if (now - g_lastSyncTick < 80) return;
+    g_lastSyncTick = now;
+    NullShiftVulkanSharedConfig tmp{};
+    if (ReadSharedConfig(tmp)) {
+        g_liveCfg = tmp;
+        InterlockedExchange(&g_liveCfgValid, 1);
+    } else {
+        InterlockedExchange(&g_liveCfgValid, 0);
+    }
 }
 
 static void PatchDeviceFeatures(VkPhysicalDeviceFeatures& dst, const VkPhysicalDeviceFeatures& avail, const NullShiftVulkanSharedConfig& cfg) {
@@ -442,6 +486,10 @@ static VkResult VKAPI_CALL LayerCreateDevice(VkPhysicalDevice gpu, const VkDevic
         disp.getDeviceProcAddr = gdpa;
         disp.destroyDevice = (PFN_vkDestroyDevice)gdpa(*pDevice, "vkDestroyDevice");
         disp.createGraphicsPipelines = (PFN_vkCreateGraphicsPipelines)gdpa(*pDevice, "vkCreateGraphicsPipelines");
+        disp.destroyPipeline = (PFN_vkDestroyPipeline)gdpa(*pDevice, "vkDestroyPipeline");
+        disp.cmdBindPipeline = (PFN_vkCmdBindPipeline)gdpa(*pDevice, "vkCmdBindPipeline");
+        disp.cmdDraw = (PFN_vkCmdDraw)gdpa(*pDevice, "vkCmdDraw");
+        disp.cmdDrawIndexed = (PFN_vkCmdDrawIndexed)gdpa(*pDevice, "vkCmdDrawIndexed");
         disp.supportedFeatures = availFeatures;
         std::lock_guard<std::mutex> lock(g_mutex);
         g_deviceDispatch[GetDispatchKey(*pDevice)] = disp;
@@ -558,7 +606,110 @@ static VkResult VKAPI_CALL LayerCreateGraphicsPipelines(
         }
     }
 
-    return disp.createGraphicsPipelines(device, pipelineCache, createInfoCount, modInfos.data(), pAllocator, pPipelines);
+    VkResult res = disp.createGraphicsPipelines(device, pipelineCache, createInfoCount, pCreateInfos, pAllocator, pPipelines);
+    if (res == VK_SUCCESS && pPipelines && createInfoCount > 0) {
+        for (uint32_t i = 0; i < createInfoCount; i++) {
+            if (!pPipelines[i] || !pCreateInfos[i].pRasterizationState) continue;
+            TwinPipelines twins{};
+            if (disp.supportedFeatures.fillModeNonSolid) {
+                VkGraphicsPipelineCreateInfo wfInfo = pCreateInfos[i];
+                VkPipelineRasterizationStateCreateInfo wfRast = *pCreateInfos[i].pRasterizationState;
+                wfRast.polygonMode = 1;
+                wfRast.cullMode = 0;
+                wfInfo.pRasterizationState = &wfRast;
+                disp.createGraphicsPipelines(device, pipelineCache, 1, &wfInfo, pAllocator, &twins.wireframe);
+            }
+            if (pCreateInfos[i].pDepthStencilState) {
+                VkGraphicsPipelineCreateInfo stInfo = pCreateInfos[i];
+                VkPipelineDepthStencilStateCreateInfo stDepth = *pCreateInfos[i].pDepthStencilState;
+                stDepth.depthTestEnable = VK_FALSE;
+                stDepth.depthWriteEnable = VK_FALSE;
+                stInfo.pDepthStencilState = &stDepth;
+                disp.createGraphicsPipelines(device, pipelineCache, 1, &stInfo, pAllocator, &twins.seeThrough);
+            }
+            if (pCreateInfos[i].pRasterizationState->cullMode != 0) {
+                VkGraphicsPipelineCreateInfo ncInfo = pCreateInfos[i];
+                VkPipelineRasterizationStateCreateInfo ncRast = *pCreateInfos[i].pRasterizationState;
+                ncRast.cullMode = 0;
+                ncInfo.pRasterizationState = &ncRast;
+                disp.createGraphicsPipelines(device, pipelineCache, 1, &ncInfo, pAllocator, &twins.noCull);
+            }
+            if (twins.wireframe || twins.seeThrough || twins.noCull) {
+                std::lock_guard<std::mutex> lock(g_mutex);
+                g_twinPipelines[pPipelines[i]] = twins;
+            }
+        }
+    }
+    return res;
+}
+
+static void VKAPI_CALL LayerDestroyPipeline(VkDevice device, VkPipeline pipeline, const void* pAllocator) {
+    DeviceDispatch disp{};
+    TwinPipelines twins{};
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        auto it = g_deviceDispatch.find(GetDispatchKey(device));
+        if (it != g_deviceDispatch.end()) disp = it->second;
+        auto pit = g_twinPipelines.find(pipeline);
+        if (pit != g_twinPipelines.end()) {
+            twins = pit->second;
+            g_twinPipelines.erase(pit);
+        }
+    }
+    if (disp.destroyPipeline) {
+        if (twins.wireframe) disp.destroyPipeline(device, twins.wireframe, pAllocator);
+        if (twins.seeThrough) disp.destroyPipeline(device, twins.seeThrough, pAllocator);
+        if (twins.noCull) disp.destroyPipeline(device, twins.noCull, pAllocator);
+        disp.destroyPipeline(device, pipeline, pAllocator);
+    }
+}
+
+static void VKAPI_CALL LayerCmdBindPipeline(VkCommandBuffer cmd, int32_t bindPoint, VkPipeline pipeline) {
+    RefreshLiveConfigThrottled();
+    DeviceDispatch disp{};
+    VkPipeline targetPipe = pipeline;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        auto it = g_deviceDispatch.find(GetDispatchKey(cmd));
+        if (it != g_deviceDispatch.end()) disp = it->second;
+        if (bindPoint == 0 && g_liveCfgValid) {
+            auto pit = g_twinPipelines.find(pipeline);
+            if (pit != g_twinPipelines.end()) {
+                if ((g_liveCfg.polygonMode == 1 || g_liveCfg.polygonMode == 2) && pit->second.wireframe) {
+                    targetPipe = pit->second.wireframe;
+                } else if ((g_liveCfg.depthTestMode == 2 || g_liveCfg.depthWriteMode == 2) && pit->second.seeThrough) {
+                    targetPipe = pit->second.seeThrough;
+                } else if (g_liveCfg.cullMode == 0 && pit->second.noCull) {
+                    targetPipe = pit->second.noCull;
+                }
+            }
+        }
+    }
+    if (disp.cmdBindPipeline) disp.cmdBindPipeline(cmd, bindPoint, targetPipe);
+}
+
+static void VKAPI_CALL LayerCmdDraw(VkCommandBuffer cmd, uint32_t vCount, uint32_t iCount, uint32_t firstV, uint32_t firstI) {
+    InterlockedIncrement(&g_vkDrawCounter);
+    if (g_liveCfgValid && g_liveCfg.rasterizerDiscard) return;
+    PFN_vkCmdDraw fn = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        auto it = g_deviceDispatch.find(GetDispatchKey(cmd));
+        if (it != g_deviceDispatch.end()) fn = it->second.cmdDraw;
+    }
+    if (fn) fn(cmd, vCount, iCount, firstV, firstI);
+}
+
+static void VKAPI_CALL LayerCmdDrawIndexed(VkCommandBuffer cmd, uint32_t idxCount, uint32_t iCount, uint32_t firstIdx, int32_t vOff, uint32_t firstI) {
+    InterlockedIncrement(&g_vkDrawCounter);
+    if (g_liveCfgValid && g_liveCfg.rasterizerDiscard) return;
+    PFN_vkCmdDrawIndexed fn = nullptr;
+    {
+        std::lock_guard<std::mutex> lock(g_mutex);
+        auto it = g_deviceDispatch.find(GetDispatchKey(cmd));
+        if (it != g_deviceDispatch.end()) fn = it->second.cmdDrawIndexed;
+    }
+    if (fn) fn(cmd, idxCount, iCount, firstIdx, vOff, firstI);
 }
 
 extern "C" {
@@ -568,6 +719,10 @@ PFN_vkVoidFunction VKAPI_CALL vkGetDeviceProcAddr(VkDevice device, const char* p
     if (std::strcmp(pName, "vkGetDeviceProcAddr") == 0) return (PFN_vkVoidFunction)vkGetDeviceProcAddr;
     if (std::strcmp(pName, "vkDestroyDevice") == 0) return (PFN_vkVoidFunction)LayerDestroyDevice;
     if (std::strcmp(pName, "vkCreateGraphicsPipelines") == 0) return (PFN_vkVoidFunction)LayerCreateGraphicsPipelines;
+    if (std::strcmp(pName, "vkDestroyPipeline") == 0) return (PFN_vkVoidFunction)LayerDestroyPipeline;
+    if (std::strcmp(pName, "vkCmdBindPipeline") == 0) return (PFN_vkVoidFunction)LayerCmdBindPipeline;
+    if (std::strcmp(pName, "vkCmdDraw") == 0) return (PFN_vkVoidFunction)LayerCmdDraw;
+    if (std::strcmp(pName, "vkCmdDrawIndexed") == 0) return (PFN_vkVoidFunction)LayerCmdDrawIndexed;
 
     if (!device) return nullptr;
     PFN_vkGetDeviceProcAddr nextGdpa = nullptr;
@@ -588,6 +743,10 @@ PFN_vkVoidFunction VKAPI_CALL vkGetInstanceProcAddr(VkInstance instance, const c
     if (std::strcmp(pName, "vkGetDeviceProcAddr") == 0) return (PFN_vkVoidFunction)vkGetDeviceProcAddr;
     if (std::strcmp(pName, "vkDestroyDevice") == 0) return (PFN_vkVoidFunction)LayerDestroyDevice;
     if (std::strcmp(pName, "vkCreateGraphicsPipelines") == 0) return (PFN_vkVoidFunction)LayerCreateGraphicsPipelines;
+    if (std::strcmp(pName, "vkDestroyPipeline") == 0) return (PFN_vkVoidFunction)LayerDestroyPipeline;
+    if (std::strcmp(pName, "vkCmdBindPipeline") == 0) return (PFN_vkVoidFunction)LayerCmdBindPipeline;
+    if (std::strcmp(pName, "vkCmdDraw") == 0) return (PFN_vkVoidFunction)LayerCmdDraw;
+    if (std::strcmp(pName, "vkCmdDrawIndexed") == 0) return (PFN_vkVoidFunction)LayerCmdDrawIndexed;
 
     if (!instance) return nullptr;
     PFN_vkGetInstanceProcAddr nextGipa = nullptr;

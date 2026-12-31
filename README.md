@@ -30,7 +30,7 @@ A modern, dark-themed Windows desktop utility combining a multi-threaded C++17 m
 
 ## Download
 
-Download the latest versioned standalone executable from the **[Releases](../../releases)** page (`NullShift-v1.8.0.exe`).
+Download the latest versioned standalone executable from the **[Releases](../../releases)** page (`NullShift-v1.8.1.exe`).
 
 ## Building from Source
 

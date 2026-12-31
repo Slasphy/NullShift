@@ -89,6 +89,11 @@ typedef HRESULT (WINAPI* PFN_D3D12CreateDevice)(IUnknown*, D3D_FEATURE_LEVEL, RE
 typedef void (STDMETHODCALLTYPE* PFN_D3D12DrawInstanced)(ID3D12GraphicsCommandList*, UINT, UINT, UINT, UINT);
 typedef void (STDMETHODCALLTYPE* PFN_D3D12DrawIndexedInstanced)(ID3D12GraphicsCommandList*, UINT, UINT, UINT, INT, UINT);
 
+typedef void (WINAPI* PFN_vkCmdDraw)(void*, uint32_t, uint32_t, uint32_t, uint32_t);
+typedef void (WINAPI* PFN_vkCmdDrawIndexed)(void*, uint32_t, uint32_t, uint32_t, int32_t, uint32_t);
+typedef void (WINAPI* PFN_vkCmdDrawIndirect)(void*, uint64_t, uint64_t, uint32_t, uint32_t);
+typedef void (WINAPI* PFN_vkCmdDrawIndexedIndirect)(void*, uint64_t, uint64_t, uint32_t, uint32_t);
+
 struct InlineHookRecord {
     uint8_t* target;
     uint8_t origBytes[16];
@@ -134,6 +139,12 @@ static std::atomic<bool> g_glExtResolved{ false };
 
 static PFN_D3D12DrawInstanced g_origD12DrawInstanced = nullptr;
 static PFN_D3D12DrawIndexedInstanced g_origD12DrawIndexedInstanced = nullptr;
+
+static PFN_wglSwapBuffers g_origGdiSwapBuffers = nullptr;
+static PFN_vkCmdDraw g_origVkCmdDraw = nullptr;
+static PFN_vkCmdDrawIndexed g_origVkCmdDrawIndexed = nullptr;
+static PFN_vkCmdDrawIndirect g_origVkCmdDrawIndirect = nullptr;
+static PFN_vkCmdDrawIndexedIndirect g_origVkCmdDrawIndexedIndirect = nullptr;
 
 static std::atomic<ID3D11Device*> g_gameD11Device{ nullptr };
 static std::atomic<ID3D11RasterizerState*> g_overrideRS{ nullptr };
@@ -241,6 +252,14 @@ static void* AllocNearPage(void* target) {
 static bool InstallInlineHook(void* targetFn, void* hookFn, void** origTrampOut) {
     if (!targetFn || !hookFn || !origTrampOut) return false;
     uint8_t* target = (uint8_t*)targetFn;
+    for (int hop = 0; hop < 3; hop++) {
+        if (target[0] == 0xE9) {
+            int32_t rel = *(int32_t*)(target + 1);
+            target = target + 5 + rel;
+        } else {
+            break;
+        }
+    }
     for (const auto& h : g_inlineHooks) {
         if (h.target == target) return true;
     }
@@ -832,7 +851,7 @@ static void WINAPI HookGlDrawArraysInstanced(GLenum mode, GLint first, GLsizei c
     RestoreOpenGLAfterDraw(count);
 }
 
-static BOOL WINAPI HookWglSwapBuffers(HDC hdc) {
+static void ResolveOpenGLCoreDrawFunctions() {
     if (!g_glExtResolved.exchange(true, std::memory_order_acq_rel) && g_pWglGetProcAddress) {
         std::lock_guard<std::mutex> lock(g_hookMutex);
         void* p1 = (void*)g_pWglGetProcAddress("glDrawRangeElements");
@@ -844,7 +863,16 @@ static BOOL WINAPI HookWglSwapBuffers(HDC hdc) {
         if (p3) InstallInlineHook(p3, (void*)HookGlDrawElementsInstanced, (void**)&g_origGlDrawElementsInstanced);
         if (p4) InstallInlineHook(p4, (void*)HookGlDrawArraysInstanced, (void**)&g_origGlDrawArraysInstanced);
     }
+}
+
+static BOOL WINAPI HookWglSwapBuffers(HDC hdc) {
+    ResolveOpenGLCoreDrawFunctions();
     return g_origWglSwapBuffers(hdc);
+}
+
+static BOOL WINAPI HookGdiSwapBuffers(HDC hdc) {
+    ResolveOpenGLCoreDrawFunctions();
+    return g_origGdiSwapBuffers(hdc);
 }
 
 static bool AttachToLoadedOpenGL() {
@@ -862,12 +890,55 @@ static bool AttachToLoadedOpenGL() {
     void* pDrawElem = (void*)GetProcAddress(hGl, "glDrawElements");
     void* pDrawArr = (void*)GetProcAddress(hGl, "glDrawArrays");
     void* pSwap = (void*)GetProcAddress(hGl, "wglSwapBuffers");
+    HMODULE hGdiFull = GetModuleHandleW(L"gdi32full.dll");
+    void* pGdiSwap = hGdiFull ? (void*)GetProcAddress(hGdiFull, "SwapBuffers") : nullptr;
 
     std::lock_guard<std::mutex> lock(g_hookMutex);
     bool ok = false;
     if (pDrawElem && InstallInlineHook(pDrawElem, (void*)HookGlDrawElements, (void**)&g_origGlDrawElements)) ok = true;
     if (pDrawArr && InstallInlineHook(pDrawArr, (void*)HookGlDrawArrays, (void**)&g_origGlDrawArrays)) ok = true;
     if (pSwap && InstallInlineHook(pSwap, (void*)HookWglSwapBuffers, (void**)&g_origWglSwapBuffers)) ok = true;
+    if (pGdiSwap && InstallInlineHook(pGdiSwap, (void*)HookGdiSwapBuffers, (void**)&g_origGdiSwapBuffers)) ok = true;
+    return ok;
+}
+
+static void WINAPI HookVkCmdDraw(void* cmd, uint32_t vCount, uint32_t iCount, uint32_t firstV, uint32_t firstI) {
+    InterlockedIncrement(&g_drawCounter);
+    if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
+    g_origVkCmdDraw(cmd, vCount, iCount, firstV, firstI);
+}
+
+static void WINAPI HookVkCmdDrawIndexed(void* cmd, uint32_t idxCount, uint32_t iCount, uint32_t firstIdx, int32_t vOff, uint32_t firstI) {
+    InterlockedIncrement(&g_drawCounter);
+    if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
+    g_origVkCmdDrawIndexed(cmd, idxCount, iCount, firstIdx, vOff, firstI);
+}
+
+static void WINAPI HookVkCmdDrawIndirect(void* cmd, uint64_t buf, uint64_t off, uint32_t drawCount, uint32_t stride) {
+    InterlockedIncrement(&g_drawCounter);
+    if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
+    g_origVkCmdDrawIndirect(cmd, buf, off, drawCount, stride);
+}
+
+static void WINAPI HookVkCmdDrawIndexedIndirect(void* cmd, uint64_t buf, uint64_t off, uint32_t drawCount, uint32_t stride) {
+    InterlockedIncrement(&g_drawCounter);
+    if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
+    g_origVkCmdDrawIndexedIndirect(cmd, buf, off, drawCount, stride);
+}
+
+static bool AttachToLoadedVulkanLive() {
+    HMODULE hVk = GetModuleHandleW(L"vulkan-1.dll");
+    if (!hVk) return false;
+    void* pDraw = (void*)GetProcAddress(hVk, "vkCmdDraw");
+    void* pDrawIdx = (void*)GetProcAddress(hVk, "vkCmdDrawIndexed");
+    void* pDrawInd = (void*)GetProcAddress(hVk, "vkCmdDrawIndirect");
+    void* pDrawIdxInd = (void*)GetProcAddress(hVk, "vkCmdDrawIndexedIndirect");
+    std::lock_guard<std::mutex> lock(g_hookMutex);
+    bool ok = false;
+    if (pDraw && InstallInlineHook(pDraw, (void*)HookVkCmdDraw, (void**)&g_origVkCmdDraw)) ok = true;
+    if (pDrawIdx && InstallInlineHook(pDrawIdx, (void*)HookVkCmdDrawIndexed, (void**)&g_origVkCmdDrawIndexed)) ok = true;
+    if (pDrawInd && InstallInlineHook(pDrawInd, (void*)HookVkCmdDrawIndirect, (void**)&g_origVkCmdDrawIndirect)) ok = true;
+    if (pDrawIdxInd && InstallInlineHook(pDrawIdxInd, (void*)HookVkCmdDrawIndexedIndirect, (void**)&g_origVkCmdDrawIndexedIndirect)) ok = true;
     return ok;
 }
 
@@ -946,26 +1017,34 @@ static DWORD WINAPI LiveHookThread(LPVOID) {
 
     int ticks = 0;
     bool triedOpenGL = false;
+    bool triedVulkan = false;
     bool triedD3D12 = false;
 
     while (!g_shuttingDown) {
         Sleep(80);
         ticks++;
-        if (!triedOpenGL && ticks >= 15 && InterlockedCompareExchange(&g_drawCounter, 0, 0) == 0) {
+        if (!triedOpenGL && ticks >= 12 && InterlockedCompareExchange(&g_drawCounter, 0, 0) == 0) {
             triedOpenGL = true;
             if (AttachToLoadedOpenGL()) {
                 flags |= 4;
                 InterlockedExchange(&g_apiFlags, flags);
             }
         }
-        if (!triedD3D12 && ticks >= 30 && InterlockedCompareExchange(&g_drawCounter, 0, 0) == 0) {
+        if (!triedVulkan && ticks >= 24 && InterlockedCompareExchange(&g_drawCounter, 0, 0) == 0) {
+            triedVulkan = true;
+            if (AttachToLoadedVulkanLive()) {
+                flags |= 16;
+                InterlockedExchange(&g_apiFlags, flags);
+            }
+        }
+        if (!triedD3D12 && ticks >= 36 && InterlockedCompareExchange(&g_drawCounter, 0, 0) == 0) {
             triedD3D12 = true;
             if (AttachToLoadedD3D12()) {
                 flags |= 8;
                 InterlockedExchange(&g_apiFlags, flags);
             }
         }
-        if (triedOpenGL && triedD3D12 && flags == 0) {
+        if (triedOpenGL && triedVulkan && triedD3D12 && flags == 0) {
             break;
         }
         SyncSharedMemory();
