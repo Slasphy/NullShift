@@ -96,6 +96,8 @@ static std::atomic<ID3D11DepthStencilState*> g_overrideDS{ nullptr };
 static std::atomic<ID3D11BlendState*> g_overrideBS{ nullptr };
 static std::atomic<bool> g_rasterDiscard{ false };
 
+static thread_local ID3D11RasterizerState* tls_appRS = nullptr;
+static thread_local ID3D11DeviceContext* tls_appCtx = nullptr;
 static std::vector<IUnknown*> g_retiredObjects;
 static uint64_t g_lastRsKey = 0;
 static uint64_t g_lastDsKey = 0;
@@ -291,7 +293,7 @@ static void RebuildD3D11OverrideStatesAsync() {
         if (key != g_lastRsKey) {
             D3D11_RASTERIZER_DESC desc{};
             desc.FillMode = (c.polygonMode == 1 || c.polygonMode == 2) ? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID;
-            desc.CullMode = (c.cullMode == 0) ? D3D11_CULL_NONE : (c.cullMode == 1 ? D3D11_CULL_FRONT : D3D11_CULL_BACK);
+            desc.CullMode = (c.cullMode == 1) ? D3D11_CULL_FRONT : (c.cullMode == 2 ? D3D11_CULL_BACK : D3D11_CULL_NONE);
             desc.FrontCounterClockwise = (c.frontFace == 0) ? TRUE : FALSE;
             desc.DepthClipEnable = (c.depthClampMode == 1) ? FALSE : TRUE;
             desc.ScissorEnable = FALSE;
@@ -518,6 +520,8 @@ static void CaptureGameDeviceOnce(ID3D11DeviceChild* child) {
 
 static void STDMETHODCALLTYPE HookD11RSSetState(ID3D11DeviceContext* ctx, ID3D11RasterizerState* pState) {
     if (pState) CaptureGameDeviceOnce(pState);
+    tls_appCtx = ctx;
+    tls_appRS = pState;
     ID3D11RasterizerState* ov = g_overrideRS.load(std::memory_order_acquire);
     g_origD11RSSetState(ctx, ov ? ov : pState);
 }
@@ -537,24 +541,52 @@ static void STDMETHODCALLTYPE HookD11OMSetBlendState(ID3D11DeviceContext* ctx, I
 static void STDMETHODCALLTYPE HookD11DrawIndexed(ID3D11DeviceContext* ctx, UINT indexCount, UINT startIndex, INT baseVertex) {
     InterlockedIncrement(&g_drawCounter);
     if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
+    ID3D11RasterizerState* ov = g_overrideRS.load(std::memory_order_acquire);
+    if (ov && indexCount <= 6 && tls_appCtx == ctx) {
+        g_origD11RSSetState(ctx, tls_appRS);
+        g_origD11DrawIndexed(ctx, indexCount, startIndex, baseVertex);
+        g_origD11RSSetState(ctx, ov);
+        return;
+    }
     g_origD11DrawIndexed(ctx, indexCount, startIndex, baseVertex);
 }
 
 static void STDMETHODCALLTYPE HookD11Draw(ID3D11DeviceContext* ctx, UINT vertexCount, UINT startVertex) {
     InterlockedIncrement(&g_drawCounter);
     if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
+    ID3D11RasterizerState* ov = g_overrideRS.load(std::memory_order_acquire);
+    if (ov && vertexCount <= 6 && tls_appCtx == ctx) {
+        g_origD11RSSetState(ctx, tls_appRS);
+        g_origD11Draw(ctx, vertexCount, startVertex);
+        g_origD11RSSetState(ctx, ov);
+        return;
+    }
     g_origD11Draw(ctx, vertexCount, startVertex);
 }
 
 static void STDMETHODCALLTYPE HookD11DrawIndexedInstanced(ID3D11DeviceContext* ctx, UINT indexCountPerInst, UINT instCount, UINT startIndex, INT baseVertex, UINT startInst) {
     InterlockedIncrement(&g_drawCounter);
     if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
+    ID3D11RasterizerState* ov = g_overrideRS.load(std::memory_order_acquire);
+    if (ov && indexCountPerInst <= 6 && instCount <= 1 && tls_appCtx == ctx) {
+        g_origD11RSSetState(ctx, tls_appRS);
+        g_origD11DrawIndexedInstanced(ctx, indexCountPerInst, instCount, startIndex, baseVertex, startInst);
+        g_origD11RSSetState(ctx, ov);
+        return;
+    }
     g_origD11DrawIndexedInstanced(ctx, indexCountPerInst, instCount, startIndex, baseVertex, startInst);
 }
 
 static void STDMETHODCALLTYPE HookD11DrawInstanced(ID3D11DeviceContext* ctx, UINT vertexCountPerInst, UINT instCount, UINT startVertex, UINT startInst) {
     InterlockedIncrement(&g_drawCounter);
     if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
+    ID3D11RasterizerState* ov = g_overrideRS.load(std::memory_order_acquire);
+    if (ov && vertexCountPerInst <= 6 && instCount <= 1 && tls_appCtx == ctx) {
+        g_origD11RSSetState(ctx, tls_appRS);
+        g_origD11DrawInstanced(ctx, vertexCountPerInst, instCount, startVertex, startInst);
+        g_origD11RSSetState(ctx, ov);
+        return;
+    }
     g_origD11DrawInstanced(ctx, vertexCountPerInst, instCount, startVertex, startInst);
 }
 

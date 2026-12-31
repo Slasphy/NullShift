@@ -4045,7 +4045,7 @@ namespace MenuUI
                 Directory.CreateDirectory(liveDir);
 
                 string dllRes = is64 ? "MenuUI.Resources.nullshift_d3d9_x64.dll" : "MenuUI.Resources.nullshift_d3d9_x86.dll";
-                string dllPath = Path.Combine(liveDir, is64 ? "nullshift_gfx_v160_x64.dll" : "nullshift_gfx_v160_x86.dll");
+                string dllPath = Path.Combine(liveDir, is64 ? "nullshift_gfx_v161_x64.dll" : "nullshift_gfx_v161_x86.dll");
                 if (!ExtractEmbeddedTo(dllRes, dllPath))
                 {
                     AddLog($"[DX9 LIVE ERROR] Embedded resource {dllRes} missing.");
