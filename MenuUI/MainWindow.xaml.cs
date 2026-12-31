@@ -58,6 +58,33 @@ namespace MenuUI
         [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
         static extern bool QueryFullProcessImageName(IntPtr hProcess, int dwFlags, System.Text.StringBuilder lpExeName, ref int lpdwSize);
 
+        [DllImport("psapi.dll", SetLastError = true)]
+        static extern bool EnumProcessModulesEx(IntPtr hProcess, [Out] IntPtr[] lphModule, uint cb, out uint lpcbNeeded, uint dwFilterFlag);
+
+        [DllImport("psapi.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern uint GetModuleBaseName(IntPtr hProcess, IntPtr hModule, System.Text.StringBuilder lpBaseName, uint nSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr VirtualAllocEx(IntPtr hProcess, IntPtr lpAddress, uint dwSize, uint flAllocationType, uint flProtect);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool WriteProcessMemory(IntPtr hProcess, IntPtr lpBaseAddress, byte[] lpBuffer, uint nSize, out IntPtr lpNumberOfBytesWritten);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern bool VirtualFreeEx(IntPtr hProcess, IntPtr lpAddress, uint dwSize, uint dwFreeType);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr CreateRemoteThread(IntPtr hProcess, IntPtr lpThreadAttributes, uint dwStackSize, IntPtr lpStartAddress, IntPtr lpParameter, uint dwCreationFlags, out uint lpThreadId);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode)]
+        static extern IntPtr GetModuleHandle(string lpModuleName);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Ansi)]
+        static extern IntPtr GetProcAddress(IntPtr hModule, string procName);
+
+        [DllImport("kernel32.dll")]
+        static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
+
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool CloseHandle(IntPtr hObject);
 
@@ -3814,8 +3841,8 @@ namespace MenuUI
             if (TxtVulkanLayerStatus == null) return;
             string vk = isVulkanLayerEnabled ? "Vulkan: ON" : "Vulkan: OFF";
             string dx9 = isDx9ProxyActive && !string.IsNullOrEmpty(deployedDx9ProxyPath)
-                ? $"DX9 Proxy: LIVE ({Path.GetFileName(Path.GetDirectoryName(deployedDx9ProxyPath))})"
-                : "DX9 Proxy: Not deployed";
+                ? $"DX9 Live: ATTACHED ({deployedDx9ProxyPath})"
+                : "DX9 Live: Not attached";
             TxtVulkanLayerStatus.Text = $"{vk}  |  {dx9}";
         }
 
@@ -3862,40 +3889,143 @@ namespace MenuUI
             return null;
         }
 
-        private void DeployDx9ProxyToExe(string exePath)
+        private static bool ProcessHasD3D9Loaded(int pid)
         {
+            IntPtr hProc = IntPtr.Zero;
             try
             {
-                if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) return;
-                string gameDir = Path.GetDirectoryName(exePath);
-                bool is64 = IsExe64Bit(exePath);
-                string resName = is64 ? "MenuUI.Resources.nullshift_d3d9_x64.dll" : "MenuUI.Resources.nullshift_d3d9_x86.dll";
-                string destDll = Path.Combine(gameDir, "d3d9.dll");
-
-                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resName))
+                hProc = OpenProcess(0x0410u, false, pid);
+                if (hProc == IntPtr.Zero) return false;
+                IntPtr[] mods = new IntPtr[512];
+                if (!EnumProcessModulesEx(hProc, mods, (uint)(mods.Length * IntPtr.Size), out uint needed, 0x03u)) return false;
+                int count = Math.Min(mods.Length, (int)(needed / IntPtr.Size));
+                var sb = new System.Text.StringBuilder(260);
+                for (int i = 0; i < count; i++)
                 {
-                    if (stream == null)
+                    sb.Clear();
+                    if (GetModuleBaseName(hProc, mods[i], sb, (uint)sb.Capacity) > 0)
                     {
-                        AddLog($"[DX9 PROXY ERROR] Embedded resource {resName} missing.");
-                        return;
+                        if (string.Equals(sb.ToString(), "d3d9.dll", StringComparison.OrdinalIgnoreCase)) return true;
                     }
-                    using (var fs = new FileStream(destDll, FileMode.Create, FileAccess.Write, FileShare.Read))
+                }
+            }
+            catch { }
+            finally
+            {
+                if (hProc != IntPtr.Zero) CloseHandle(hProc);
+            }
+            return false;
+        }
+
+        private static bool ExtractEmbeddedTo(string resourceName, string destPath)
+        {
+            using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName))
+            {
+                if (stream == null) return false;
+                if (File.Exists(destPath) && new FileInfo(destPath).Length == stream.Length) return true;
+                try
+                {
+                    using (var fs = new FileStream(destPath, FileMode.Create, FileAccess.Write, FileShare.Read))
                     {
                         stream.CopyTo(fs);
                     }
+                    return true;
+                }
+                catch
+                {
+                    return File.Exists(destPath);
+                }
+            }
+        }
+
+        private static bool InjectDll64(int pid, string dllPath)
+        {
+            IntPtr hProc = OpenProcess(0x001F0FFFu, false, pid);
+            if (hProc == IntPtr.Zero) return false;
+            IntPtr remoteMem = IntPtr.Zero;
+            try
+            {
+                byte[] bytes = System.Text.Encoding.Unicode.GetBytes(dllPath + "\0");
+                remoteMem = VirtualAllocEx(hProc, IntPtr.Zero, (uint)bytes.Length, 0x3000u, 0x04u);
+                if (remoteMem == IntPtr.Zero) return false;
+                if (!WriteProcessMemory(hProc, remoteMem, bytes, (uint)bytes.Length, out _)) return false;
+                IntPtr loadLib = GetProcAddress(GetModuleHandle("kernel32.dll"), "LoadLibraryW");
+                if (loadLib == IntPtr.Zero) return false;
+                IntPtr hThread = CreateRemoteThread(hProc, IntPtr.Zero, 0, loadLib, remoteMem, 0, out _);
+                if (hThread == IntPtr.Zero) return false;
+                WaitForSingleObject(hThread, 5000);
+                CloseHandle(hThread);
+                return true;
+            }
+            finally
+            {
+                if (remoteMem != IntPtr.Zero) VirtualFreeEx(hProc, remoteMem, 0, 0x8000u);
+                CloseHandle(hProc);
+            }
+        }
+
+        private void AttachLiveDx9Process(int pid, string exeName, bool is64)
+        {
+            try
+            {
+                string liveDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "NullShift", "DX9Live");
+                Directory.CreateDirectory(liveDir);
+
+                string dllRes = is64 ? "MenuUI.Resources.nullshift_d3d9_x64.dll" : "MenuUI.Resources.nullshift_d3d9_x86.dll";
+                string dllPath = Path.Combine(liveDir, is64 ? "nullshift_d3d9_x64.dll" : "nullshift_d3d9_x86.dll");
+                if (!ExtractEmbeddedTo(dllRes, dllPath))
+                {
+                    AddLog($"[DX9 LIVE ERROR] Embedded resource {dllRes} missing.");
+                    return;
                 }
 
-                deployedDx9ProxyPath = destDll;
-                isDx9ProxyActive = true;
-                RegSet("LastDx9ProxyPath", destDll);
                 EnsureGfxSharedMemory();
+                isDx9ProxyActive = true;
                 UpdateVulkanSharedConfig();
-                UpdateGfxBridgeStatusText();
-                AddLog($"[DX9 PROXY] Deployed {(is64 ? "x64" : "x86")} d3d9.dll -> {destDll}. Restart target app if already running.");
+
+                bool ok = false;
+                if (is64 && Environment.Is64BitProcess)
+                {
+                    ok = InjectDll64(pid, dllPath);
+                }
+                else
+                {
+                    string injPath = Path.Combine(liveDir, "nullshift_inject_x86.exe");
+                    if (!ExtractEmbeddedTo("MenuUI.Resources.nullshift_inject_x86.exe", injPath))
+                    {
+                        AddLog("[DX9 LIVE ERROR] Embedded x86 injector missing.");
+                        return;
+                    }
+                    var psi = new ProcessStartInfo
+                    {
+                        FileName = injPath,
+                        Arguments = $"{pid} \"{dllPath}\"",
+                        UseShellExecute = false,
+                        CreateNoWindow = true
+                    };
+                    using (var proc = Process.Start(psi))
+                    {
+                        proc.WaitForExit(6000);
+                        ok = proc.ExitCode == 0;
+                    }
+                }
+
+                if (ok)
+                {
+                    deployedDx9ProxyPath = $"{exeName} (PID {pid})";
+                    UpdateGfxBridgeStatusText();
+                    AddLog($"[DX9 LIVE] Attached to {exeName} (PID {pid}, {(is64 ? "x64" : "x86")}) — live overrides active without restart!");
+                }
+                else
+                {
+                    isDx9ProxyActive = false;
+                    UpdateGfxBridgeStatusText();
+                    AddLog($"[DX9 LIVE ERROR] Could not attach to {exeName} (PID {pid}). Ensure NullShift is running as Administrator.");
+                }
             }
             catch (Exception ex)
             {
-                AddLog($"[DX9 PROXY ERROR] {ex.Message}");
+                AddLog($"[DX9 LIVE ERROR] {ex.Message}");
             }
         }
 
@@ -3910,8 +4040,7 @@ namespace MenuUI
                     BorderThickness = new Thickness(1)
                 };
 
-                var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                var runningList = new List<Tuple<string, string, string>>();
+                var runningList = new List<Tuple<bool, string, int, string, bool>>();
                 int selfPid = Process.GetCurrentProcess().Id;
                 string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
 
@@ -3923,19 +4052,24 @@ namespace MenuUI
                         string exePath = TryGetProcessExePath(p);
                         if (string.IsNullOrEmpty(exePath) || !File.Exists(exePath)) continue;
                         if (exePath.StartsWith(winDir, StringComparison.OrdinalIgnoreCase)) continue;
-                        if (!seenDirs.Add(exePath)) continue;
 
-                        string arch = IsExe64Bit(exePath) ? "x64" : "x86";
+                        bool is64 = IsExe64Bit(exePath);
+                        bool hasDx9 = ProcessHasD3D9Loaded(p.Id);
                         string exeName = Path.GetFileName(exePath);
                         string title = string.IsNullOrWhiteSpace(p.MainWindowTitle) ? "" : $" — {p.MainWindowTitle}";
-                        if (title.Length > 32) title = title.Substring(0, 32) + "...";
-                        runningList.Add(Tuple.Create($"[{arch}] {exeName}{title}", exePath, exeName));
+                        if (title.Length > 28) title = title.Substring(0, 28) + "...";
+                        string tag = hasDx9 ? $"[DX9 {(is64 ? "x64" : "x86")}]" : $"[{(is64 ? "x64" : "x86")}]";
+                        runningList.Add(Tuple.Create(hasDx9, $"{tag} {exeName}{title}", p.Id, exeName, is64));
                     }
                     catch { }
                     finally { try { p.Dispose(); } catch { } }
                 }
 
-                runningList.Sort((a, b) => string.Compare(a.Item3, b.Item3, StringComparison.OrdinalIgnoreCase));
+                runningList.Sort((a, b) =>
+                {
+                    int cmp = b.Item1.CompareTo(a.Item1);
+                    return cmp != 0 ? cmp : string.Compare(a.Item4, b.Item4, StringComparison.OrdinalIgnoreCase);
+                });
 
                 if (runningList.Count == 0)
                 {
@@ -3950,40 +4084,21 @@ namespace MenuUI
                 {
                     foreach (var entry in runningList)
                     {
-                        string targetPath = entry.Item2;
+                        int targetPid = entry.Item3;
+                        string targetName = entry.Item4;
+                        bool target64 = entry.Item5;
+                        bool hasDx9 = entry.Item1;
                         var mi = new MenuItem
                         {
-                            Header = entry.Item1,
-                            Foreground = (Brush)TryFindResource("TextPrimary") ?? Brushes.White,
-                            Background = Brushes.Transparent,
-                            ToolTip = targetPath
+                            Header = entry.Item2,
+                            Foreground = hasDx9 ? (Brush)new BrushConverter().ConvertFrom("#10B981") : ((Brush)TryFindResource("TextPrimary") ?? Brushes.White),
+                            FontWeight = hasDx9 ? FontWeights.SemiBold : FontWeights.Normal,
+                            Background = Brushes.Transparent
                         };
-                        mi.Click += (s2, e2) => DeployDx9ProxyToExe(targetPath);
+                        mi.Click += (s2, e2) => AttachLiveDx9Process(targetPid, targetName, target64);
                         menu.Items.Add(mi);
                     }
                 }
-
-                menu.Items.Add(new Separator());
-                var browseItem = new MenuItem
-                {
-                    Header = "📁 Browse .exe manually...",
-                    Foreground = (Brush)TryFindResource("AccentPrimary") ?? Brushes.Cyan,
-                    FontWeight = FontWeights.SemiBold,
-                    Background = Brushes.Transparent
-                };
-                browseItem.Click += (s2, e2) =>
-                {
-                    var dlg = new OpenFileDialog
-                    {
-                        Title = "Select DirectX 9 Game / Application Executable",
-                        Filter = "Executable (*.exe)|*.exe"
-                    };
-                    if (dlg.ShowDialog() == true)
-                    {
-                        DeployDx9ProxyToExe(dlg.FileName);
-                    }
-                };
-                menu.Items.Add(browseItem);
 
                 menu.PlacementTarget = BtnDx9Install;
                 menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
@@ -3991,7 +4106,7 @@ namespace MenuUI
             }
             catch (Exception ex)
             {
-                AddLog($"[DX9 PROXY ERROR] {ex.Message}");
+                AddLog($"[DX9 LIVE ERROR] {ex.Message}");
             }
         }
 
@@ -3999,30 +4114,35 @@ namespace MenuUI
         {
             try
             {
-                string target = deployedDx9ProxyPath;
-                if (string.IsNullOrEmpty(target) || !File.Exists(target))
+                if (vulkanConfigMmf != null)
                 {
-                    var dlg = new OpenFileDialog
+                    var detachCfg = new NullShiftVulkanSharedConfig { magic = 0x4E53564Bu, enabled = 2u };
+                    using (var acc = vulkanConfigMmf.CreateViewAccessor(0, Marshal.SizeOf(typeof(NullShiftVulkanSharedConfig))))
                     {
-                        Title = "Select d3d9.dll Proxy to Remove",
-                        Filter = "DirectX 9 Proxy (d3d9.dll)|d3d9.dll"
-                    };
-                    if (dlg.ShowDialog() != true) return;
-                    target = dlg.FileName;
+                        acc.Write(0, ref detachCfg);
+                    }
                 }
 
-                File.Delete(target);
-                if (string.Equals(target, deployedDx9ProxyPath, StringComparison.OrdinalIgnoreCase))
+                string oldProxy = RegGet("LastDx9ProxyPath", "");
+                if (!string.IsNullOrEmpty(oldProxy) && File.Exists(oldProxy))
                 {
-                    deployedDx9ProxyPath = null;
-                    isDx9ProxyActive = false;
+                    try
+                    {
+                        File.Delete(oldProxy);
+                        RegSet("LastDx9ProxyPath", "");
+                        AddLog($"[DX9 CLEANUP] Removed legacy proxy file: {oldProxy}");
+                    }
+                    catch { }
                 }
+
+                deployedDx9ProxyPath = null;
+                isDx9ProxyActive = false;
                 UpdateGfxBridgeStatusText();
-                AddLog($"[DX9 PROXY] Removed {target}.");
+                AddLog("[DX9 LIVE] Detached cleanly. Original DirectX 9 render states restored.");
             }
             catch (Exception ex)
             {
-                AddLog($"[DX9 PROXY ERROR] Could not remove (close game first): {ex.Message}");
+                AddLog($"[DX9 LIVE ERROR] {ex.Message}");
             }
         }
 
@@ -4099,7 +4219,7 @@ namespace MenuUI
                 {
                     try
                     {
-                        var empty = new NullShiftVulkanSharedConfig { magic = 0x4E53564Bu, enabled = 0 };
+                        var empty = new NullShiftVulkanSharedConfig { magic = 0x4E53564Bu, enabled = forceCloseMmf ? 2u : 0u };
                         using (var acc = vulkanConfigMmf.CreateViewAccessor(0, Marshal.SizeOf(typeof(NullShiftVulkanSharedConfig))))
                         {
                             acc.Write(0, ref empty);

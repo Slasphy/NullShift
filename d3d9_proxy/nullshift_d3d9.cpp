@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <cstring>
 #include <mutex>
+#include <vector>
 
 #pragma pack(push, 1)
 struct NullShiftGfxSharedConfig {
@@ -38,16 +39,6 @@ struct NullShiftGfxSharedConfig {
 
 typedef IDirect3D9* (WINAPI* PFN_Direct3DCreate9)(UINT);
 typedef HRESULT (WINAPI* PFN_Direct3DCreate9Ex)(UINT, IDirect3D9Ex**);
-typedef int (WINAPI* PFN_D3DPERF_BeginEvent)(D3DCOLOR, LPCWSTR);
-typedef int (WINAPI* PFN_D3DPERF_EndEvent)(void);
-typedef DWORD (WINAPI* PFN_D3DPERF_GetStatus)(void);
-typedef BOOL (WINAPI* PFN_D3DPERF_QueryRepeatFrame)(void);
-typedef void (WINAPI* PFN_D3DPERF_SetMarker)(D3DCOLOR, LPCWSTR);
-typedef void (WINAPI* PFN_D3DPERF_SetOptions)(DWORD);
-typedef void (WINAPI* PFN_D3DPERF_SetRegion)(D3DCOLOR, LPCWSTR);
-
-typedef HRESULT (STDMETHODCALLTYPE* PFN_CreateDevice)(IDirect3D9*, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*, IDirect3DDevice9**);
-typedef HRESULT (STDMETHODCALLTYPE* PFN_CreateDeviceEx)(IDirect3D9Ex*, UINT, D3DDEVTYPE, HWND, DWORD, D3DPRESENT_PARAMETERS*, D3DDISPLAYMODEEX*, IDirect3DDevice9Ex**);
 typedef HRESULT (STDMETHODCALLTYPE* PFN_EndScene)(IDirect3DDevice9*);
 typedef HRESULT (STDMETHODCALLTYPE* PFN_SetRenderState)(IDirect3DDevice9*, D3DRENDERSTATETYPE, DWORD);
 typedef HRESULT (STDMETHODCALLTYPE* PFN_DrawPrimitive)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT);
@@ -55,19 +46,15 @@ typedef HRESULT (STDMETHODCALLTYPE* PFN_DrawIndexedPrimitive)(IDirect3DDevice9*,
 typedef HRESULT (STDMETHODCALLTYPE* PFN_DrawPrimitiveUP)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, const void*, UINT);
 typedef HRESULT (STDMETHODCALLTYPE* PFN_DrawIndexedPrimitiveUP)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT, UINT, const void*, D3DFORMAT, const void*, UINT);
 
-static HMODULE g_realD3D9 = nullptr;
-static PFN_Direct3DCreate9 g_origCreate9 = nullptr;
-static PFN_Direct3DCreate9Ex g_origCreate9Ex = nullptr;
-static PFN_D3DPERF_BeginEvent g_origBeginEvent = nullptr;
-static PFN_D3DPERF_EndEvent g_origEndEvent = nullptr;
-static PFN_D3DPERF_GetStatus g_origGetStatus = nullptr;
-static PFN_D3DPERF_QueryRepeatFrame g_origQueryRepeat = nullptr;
-static PFN_D3DPERF_SetMarker g_origSetMarker = nullptr;
-static PFN_D3DPERF_SetOptions g_origSetOptions = nullptr;
-static PFN_D3DPERF_SetRegion g_origSetRegion = nullptr;
+struct PatchedSlot {
+    void** vtable;
+    int index;
+    void* origFn;
+};
 
-static PFN_CreateDevice g_origCreateDevice = nullptr;
-static PFN_CreateDeviceEx g_origCreateDeviceEx = nullptr;
+static HMODULE g_selfModule = nullptr;
+static std::mutex g_hookMutex;
+static std::vector<PatchedSlot> g_patchedSlots;
 static PFN_EndScene g_origEndScene = nullptr;
 static PFN_SetRenderState g_origSetRenderState = nullptr;
 static PFN_DrawPrimitive g_origDrawPrimitive = nullptr;
@@ -75,32 +62,9 @@ static PFN_DrawIndexedPrimitive g_origDrawIndexedPrimitive = nullptr;
 static PFN_DrawPrimitiveUP g_origDrawPrimitiveUP = nullptr;
 static PFN_DrawIndexedPrimitiveUP g_origDrawIndexedPrimitiveUP = nullptr;
 
-static std::mutex g_hookMutex;
 static NullShiftGfxSharedConfig g_cfg{};
-static bool g_cfgValid = false;
-
-static void EnsureRealD3D9Loaded() {
-    if (g_realD3D9) return;
-    std::lock_guard<std::mutex> lock(g_hookMutex);
-    if (g_realD3D9) return;
-
-    wchar_t sysDir[MAX_PATH]{};
-    GetSystemDirectoryW(sysDir, MAX_PATH);
-    wchar_t fullPath[MAX_PATH]{};
-    wsprintfW(fullPath, L"%s\\d3d9.dll", sysDir);
-    g_realD3D9 = LoadLibraryW(fullPath);
-    if (!g_realD3D9) return;
-
-    g_origCreate9 = (PFN_Direct3DCreate9)GetProcAddress(g_realD3D9, "Direct3DCreate9");
-    g_origCreate9Ex = (PFN_Direct3DCreate9Ex)GetProcAddress(g_realD3D9, "Direct3DCreate9Ex");
-    g_origBeginEvent = (PFN_D3DPERF_BeginEvent)GetProcAddress(g_realD3D9, "D3DPERF_BeginEvent");
-    g_origEndEvent = (PFN_D3DPERF_EndEvent)GetProcAddress(g_realD3D9, "D3DPERF_EndEvent");
-    g_origGetStatus = (PFN_D3DPERF_GetStatus)GetProcAddress(g_realD3D9, "D3DPERF_GetStatus");
-    g_origQueryRepeat = (PFN_D3DPERF_QueryRepeatFrame)GetProcAddress(g_realD3D9, "D3DPERF_QueryRepeatFrame");
-    g_origSetMarker = (PFN_D3DPERF_SetMarker)GetProcAddress(g_realD3D9, "D3DPERF_SetMarker");
-    g_origSetOptions = (PFN_D3DPERF_SetOptions)GetProcAddress(g_realD3D9, "D3DPERF_SetOptions");
-    g_origSetRegion = (PFN_D3DPERF_SetRegion)GetProcAddress(g_realD3D9, "D3DPERF_SetRegion");
-}
+static volatile LONG g_cfgValid = 0;
+static volatile LONG g_shuttingDown = 0;
 
 static void RefreshSharedConfig() {
     HANDLE hMap = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\NullShiftVulkanConfig");
@@ -108,7 +72,7 @@ static void RefreshSharedConfig() {
         hMap = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\NullShiftVulkanConfig");
     }
     if (!hMap) {
-        g_cfgValid = false;
+        InterlockedExchange(&g_cfgValid, 0);
         return;
     }
     const void* view = MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, sizeof(NullShiftGfxSharedConfig));
@@ -116,14 +80,17 @@ static void RefreshSharedConfig() {
         NullShiftGfxSharedConfig tmp{};
         std::memcpy(&tmp, view, sizeof(NullShiftGfxSharedConfig));
         UnmapViewOfFile(view);
-        if (tmp.magic == 0x4E53564Bu && tmp.enabled != 0) {
+        if (tmp.magic == 0x4E53564Bu && tmp.enabled == 1u) {
             g_cfg = tmp;
-            g_cfgValid = true;
+            InterlockedExchange(&g_cfgValid, 1);
+        } else if (tmp.magic == 0x4E53564Bu && tmp.enabled == 2u) {
+            InterlockedExchange(&g_cfgValid, 0);
+            InterlockedExchange(&g_shuttingDown, 1);
         } else {
-            g_cfgValid = false;
+            InterlockedExchange(&g_cfgValid, 0);
         }
     } else {
-        g_cfgValid = false;
+        InterlockedExchange(&g_cfgValid, 0);
     }
     CloseHandle(hMap);
 }
@@ -169,12 +136,26 @@ static bool PatchVTableSlot(void** vtable, int index, void* hookFn, void** origO
     if (!vtable || vtable[index] == hookFn) return false;
     DWORD oldProt = 0;
     if (!VirtualProtect(&vtable[index], sizeof(void*), PAGE_EXECUTE_READWRITE, &oldProt)) return false;
+    void* orig = vtable[index];
     if (origOut && *origOut == nullptr) {
-        *origOut = vtable[index];
+        *origOut = orig;
     }
     vtable[index] = hookFn;
     VirtualProtect(&vtable[index], sizeof(void*), oldProt, &oldProt);
+    g_patchedSlots.push_back({ vtable, index, orig });
     return true;
+}
+
+static void RestoreAllVTables() {
+    std::lock_guard<std::mutex> lock(g_hookMutex);
+    for (auto it = g_patchedSlots.rbegin(); it != g_patchedSlots.rend(); ++it) {
+        DWORD oldProt = 0;
+        if (VirtualProtect(&it->vtable[it->index], sizeof(void*), PAGE_EXECUTE_READWRITE, &oldProt)) {
+            it->vtable[it->index] = it->origFn;
+            VirtualProtect(&it->vtable[it->index], sizeof(void*), oldProt, &oldProt);
+        }
+    }
+    g_patchedSlots.clear();
 }
 
 static HRESULT STDMETHODCALLTYPE HookEndScene(IDirect3DDevice9* dev) {
@@ -247,98 +228,90 @@ static void HookDeviceVTable(IDirect3DDevice9* dev) {
     PatchVTableSlot(vt, 82, (void*)HookDrawIndexedPrimitive, (void**)&g_origDrawIndexedPrimitive);
     PatchVTableSlot(vt, 83, (void*)HookDrawPrimitiveUP, (void**)&g_origDrawPrimitiveUP);
     PatchVTableSlot(vt, 84, (void*)HookDrawIndexedPrimitiveUP, (void**)&g_origDrawIndexedPrimitiveUP);
+}
+
+static bool AttachToLoadedD3D9() {
+    HMODULE hD3D9 = GetModuleHandleW(L"d3d9.dll");
+    if (!hD3D9) return false;
+
+    WNDCLASSEXW wc{};
+    wc.cbSize = sizeof(wc);
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = g_selfModule;
+    wc.lpszClassName = L"NullShiftD3D9DummyCls";
+    RegisterClassExW(&wc);
+
+    HWND hWnd = CreateWindowExW(0, wc.lpszClassName, L"", WS_OVERLAPPEDWINDOW, 0, 0, 100, 100, nullptr, nullptr, g_selfModule, nullptr);
+    if (!hWnd) {
+        UnregisterClassW(wc.lpszClassName, g_selfModule);
+        return false;
+    }
+
+    bool hookedAny = false;
+    D3DPRESENT_PARAMETERS pp{};
+    pp.Windowed = TRUE;
+    pp.SwapEffect = D3DSWAPEFFECT_DISCARD;
+    pp.hDeviceWindow = hWnd;
+    pp.BackBufferFormat = D3DFMT_UNKNOWN;
+
+    auto pCreate9 = (PFN_Direct3DCreate9)GetProcAddress(hD3D9, "Direct3DCreate9");
+    if (pCreate9) {
+        IDirect3D9* d3d = pCreate9(D3D_SDK_VERSION);
+        if (d3d) {
+            IDirect3DDevice9* dev = nullptr;
+            if (SUCCEEDED(d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hWnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_DISABLE_DRIVER_MANAGEMENT, &pp, &dev)) && dev) {
+                HookDeviceVTable(dev);
+                dev->Release();
+                hookedAny = true;
+            }
+            d3d->Release();
+        }
+    }
+
+    auto pCreate9Ex = (PFN_Direct3DCreate9Ex)GetProcAddress(hD3D9, "Direct3DCreate9Ex");
+    if (pCreate9Ex) {
+        IDirect3D9Ex* d3dEx = nullptr;
+        if (SUCCEEDED(pCreate9Ex(D3D_SDK_VERSION, &d3dEx)) && d3dEx) {
+            IDirect3DDevice9Ex* devEx = nullptr;
+            if (SUCCEEDED(d3dEx->CreateDeviceEx(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hWnd, D3DCREATE_SOFTWARE_VERTEXPROCESSING | D3DCREATE_DISABLE_DRIVER_MANAGEMENT, &pp, nullptr, &devEx)) && devEx) {
+                HookDeviceVTable(devEx);
+                devEx->Release();
+                hookedAny = true;
+            }
+            d3dEx->Release();
+        }
+    }
+
+    DestroyWindow(hWnd);
+    UnregisterClassW(wc.lpszClassName, g_selfModule);
+    return hookedAny;
+}
+
+static DWORD WINAPI LiveHookThread(LPVOID) {
+    if (!AttachToLoadedD3D9()) {
+        FreeLibraryAndExitThread(g_selfModule, 0);
+        return 0;
+    }
+
     RefreshSharedConfig();
-}
 
-static HRESULT STDMETHODCALLTYPE HookCreateDevice(
-    IDirect3D9* self, UINT adapter, D3DDEVTYPE devType, HWND focusWnd,
-    DWORD behaviorFlags, D3DPRESENT_PARAMETERS* pp, IDirect3DDevice9** outDev)
-{
-    HRESULT hr = g_origCreateDevice(self, adapter, devType, focusWnd, behaviorFlags, pp, outDev);
-    if (SUCCEEDED(hr) && outDev && *outDev) {
-        HookDeviceVTable(*outDev);
+    while (!g_shuttingDown) {
+        Sleep(120);
+        RefreshSharedConfig();
     }
-    return hr;
-}
 
-static HRESULT STDMETHODCALLTYPE HookCreateDeviceEx(
-    IDirect3D9Ex* self, UINT adapter, D3DDEVTYPE devType, HWND focusWnd,
-    DWORD behaviorFlags, D3DPRESENT_PARAMETERS* pp, D3DDISPLAYMODEEX* mode, IDirect3DDevice9Ex** outDev)
-{
-    HRESULT hr = g_origCreateDeviceEx(self, adapter, devType, focusWnd, behaviorFlags, pp, mode, outDev);
-    if (SUCCEEDED(hr) && outDev && *outDev) {
-        HookDeviceVTable(*outDev);
-    }
-    return hr;
-}
-
-extern "C" {
-
-IDirect3D9* WINAPI Direct3DCreate9(UINT SDKVersion) {
-    EnsureRealD3D9Loaded();
-    if (!g_origCreate9) return nullptr;
-    IDirect3D9* d3d = g_origCreate9(SDKVersion);
-    if (d3d) {
-        std::lock_guard<std::mutex> lock(g_hookMutex);
-        void** vt = *(void***)d3d;
-        PatchVTableSlot(vt, 16, (void*)HookCreateDevice, (void**)&g_origCreateDevice);
-    }
-    return d3d;
-}
-
-HRESULT WINAPI Direct3DCreate9Ex(UINT SDKVersion, IDirect3D9Ex** ppD3D) {
-    EnsureRealD3D9Loaded();
-    if (!g_origCreate9Ex) return E_FAIL;
-    HRESULT hr = g_origCreate9Ex(SDKVersion, ppD3D);
-    if (SUCCEEDED(hr) && ppD3D && *ppD3D) {
-        std::lock_guard<std::mutex> lock(g_hookMutex);
-        void** vt = *(void***)(*ppD3D);
-        PatchVTableSlot(vt, 16, (void*)HookCreateDevice, (void**)&g_origCreateDevice);
-        PatchVTableSlot(vt, 20, (void*)HookCreateDeviceEx, (void**)&g_origCreateDeviceEx);
-    }
-    return hr;
-}
-
-int WINAPI D3DPERF_BeginEvent(D3DCOLOR col, LPCWSTR wszName) {
-    EnsureRealD3D9Loaded();
-    return g_origBeginEvent ? g_origBeginEvent(col, wszName) : 0;
-}
-
-int WINAPI D3DPERF_EndEvent(void) {
-    EnsureRealD3D9Loaded();
-    return g_origEndEvent ? g_origEndEvent() : 0;
-}
-
-DWORD WINAPI D3DPERF_GetStatus(void) {
-    EnsureRealD3D9Loaded();
-    return g_origGetStatus ? g_origGetStatus() : 0;
-}
-
-BOOL WINAPI D3DPERF_QueryRepeatFrame(void) {
-    EnsureRealD3D9Loaded();
-    return g_origQueryRepeat ? g_origQueryRepeat() : FALSE;
-}
-
-void WINAPI D3DPERF_SetMarker(D3DCOLOR col, LPCWSTR wszName) {
-    EnsureRealD3D9Loaded();
-    if (g_origSetMarker) g_origSetMarker(col, wszName);
-}
-
-void WINAPI D3DPERF_SetOptions(DWORD dwOptions) {
-    EnsureRealD3D9Loaded();
-    if (g_origSetOptions) g_origSetOptions(dwOptions);
-}
-
-void WINAPI D3DPERF_SetRegion(D3DCOLOR col, LPCWSTR wszName) {
-    EnsureRealD3D9Loaded();
-    if (g_origSetRegion) g_origSetRegion(col, wszName);
-}
-
+    RestoreAllVTables();
+    Sleep(100);
+    FreeLibraryAndExitThread(g_selfModule, 0);
+    return 0;
 }
 
 BOOL APIENTRY DllMain(HMODULE hModule, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
+        g_selfModule = hModule;
         DisableThreadLibraryCalls(hModule);
+        HANDLE hThread = CreateThread(nullptr, 0, LiveHookThread, nullptr, 0, nullptr);
+        if (hThread) CloseHandle(hThread);
     }
     return TRUE;
 }
