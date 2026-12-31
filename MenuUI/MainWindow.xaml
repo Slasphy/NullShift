@@ -322,7 +322,7 @@
                     <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                         <TextBlock Text="◈" Foreground="{DynamicResource AccentPrimary}" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0"/>
                         <TextBlock Text="NULLSHIFT" Foreground="{DynamicResource TextPrimary}" FontFamily="Segoe UI" FontWeight="Bold" FontSize="13.5" VerticalAlignment="Center"/>
-                        <TextBlock Text="v1.5.0" Foreground="{DynamicResource TextMuted}" FontFamily="Consolas" FontSize="10" VerticalAlignment="Center" Margin="6,2,0,0"/>
+                        <TextBlock Text="v1.5.1" Foreground="{DynamicResource TextMuted}" FontFamily="Consolas" FontSize="10" VerticalAlignment="Center" Margin="6,2,0,0"/>
                         <Border Background="{DynamicResource AccentBadgeBg}" CornerRadius="4" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
                             <TextBlock x:Name="ThemeBadgeText" Text="PURE DARK" Foreground="{DynamicResource TextSecondary}" FontFamily="Segoe UI" FontSize="9" FontWeight="Bold"/>
                         </Border>

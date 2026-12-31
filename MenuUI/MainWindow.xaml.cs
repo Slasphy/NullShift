@@ -3886,7 +3886,20 @@ namespace MenuUI
         {
             if (vulkanConfigMmf == null)
             {
-                vulkanConfigMmf = MemoryMappedFile.CreateOrOpen("Local\\NullShiftVulkanConfig", Marshal.SizeOf(typeof(NullShiftVulkanSharedConfig)));
+                int size = Marshal.SizeOf(typeof(NullShiftVulkanSharedConfig));
+                try
+                {
+                    var sec = new MemoryMappedFileSecurity();
+                    sec.AddAccessRule(new System.Security.AccessControl.AccessRule<MemoryMappedFileRights>(
+                        new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.WorldSid, null),
+                        MemoryMappedFileRights.ReadWrite,
+                        System.Security.AccessControl.AccessControlType.Allow));
+                    vulkanConfigMmf = MemoryMappedFile.CreateOrOpen("Local\\NullShiftVulkanConfig", size, MemoryMappedFileAccess.ReadWrite, MemoryMappedFileOptions.None, sec, HandleInheritability.None);
+                }
+                catch
+                {
+                    vulkanConfigMmf = MemoryMappedFile.CreateOrOpen("Local\\NullShiftVulkanConfig", size);
+                }
             }
         }
 
@@ -4010,44 +4023,42 @@ namespace MenuUI
                 isDx9ProxyActive = true;
                 UpdateVulkanSharedConfig();
 
-                bool ok = false;
-                if (is64 && Environment.Is64BitProcess)
+                string injRes = is64 ? "MenuUI.Resources.nullshift_inject_x64.exe" : "MenuUI.Resources.nullshift_inject_x86.exe";
+                string injPath = Path.Combine(liveDir, is64 ? "nullshift_inject_x64.exe" : "nullshift_inject_x86.exe");
+                if (!ExtractEmbeddedTo(injRes, injPath))
                 {
-                    ok = InjectDll64(pid, dllPath);
-                }
-                else
-                {
-                    string injPath = Path.Combine(liveDir, "nullshift_inject_x86.exe");
-                    if (!ExtractEmbeddedTo("MenuUI.Resources.nullshift_inject_x86.exe", injPath))
-                    {
-                        AddLog("[DX9 LIVE ERROR] Embedded x86 injector missing.");
-                        return;
-                    }
-                    var psi = new ProcessStartInfo
-                    {
-                        FileName = injPath,
-                        Arguments = $"{pid} \"{dllPath}\"",
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
-                    using (var proc = Process.Start(psi))
-                    {
-                        proc.WaitForExit(6000);
-                        ok = proc.ExitCode == 0;
-                    }
+                    isDx9ProxyActive = false;
+                    AddLog($"[DX11/9 LIVE ERROR] Embedded injector {injRes} missing.");
+                    return;
                 }
 
-                if (ok)
+                int exitCode = -1;
+                var psi = new ProcessStartInfo
+                {
+                    FileName = injPath,
+                    Arguments = $"{pid} \"{dllPath}\"",
+                    UseShellExecute = false,
+                    CreateNoWindow = true
+                };
+                using (var proc = Process.Start(psi))
+                {
+                    proc.WaitForExit(6000);
+                    exitCode = proc.ExitCode;
+                }
+
+                if (exitCode == 0)
                 {
                     deployedDx9ProxyPath = $"{exeName} (PID {pid})";
                     UpdateGfxBridgeStatusText();
-                    AddLog($"[DX9 LIVE] Attached to {exeName} (PID {pid}, {(is64 ? "x64" : "x86")}) — live overrides active without restart!");
+                    AddLog($"[DX11/9 LIVE] Attached to {exeName} (PID {pid}, {(is64 ? "x64" : "x86")}) — live overrides active!");
                 }
                 else
                 {
                     isDx9ProxyActive = false;
-                    UpdateGfxBridgeStatusText();
-                    AddLog($"[DX9 LIVE ERROR] Could not attach to {exeName} (PID {pid}). Ensure NullShift is running as Administrator.");
+                    string reason = exitCode == 3 ? "OpenProcess denied (anti-cheat / protected process)" :
+                                    exitCode == 6 ? "CreateRemoteThread failed" : $"code {exitCode}";
+                    TxtVulkanLayerStatus.Text = $"Attach failed: {reason}";
+                    AddLog($"[DX11/9 LIVE ERROR] Failed to attach to {exeName} (PID {pid}, {(is64 ? "x64" : "x86")}): {reason}.");
                 }
             }
             catch (Exception ex)
@@ -4227,10 +4238,7 @@ namespace MenuUI
                     key?.SetValue(vulkanLayerManifestPath, 0, RegistryValueKind.DWord);
                 }
 
-                if (vulkanConfigMmf == null)
-                {
-                    vulkanConfigMmf = MemoryMappedFile.CreateOrOpen("Local\\NullShiftVulkanConfig", Marshal.SizeOf(typeof(NullShiftVulkanSharedConfig)));
-                }
+                EnsureGfxSharedMemory();
                 return true;
             }
             catch (Exception ex)
