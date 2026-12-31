@@ -85,6 +85,18 @@ namespace MenuUI
         [DllImport("kernel32.dll")]
         static extern uint WaitForSingleObject(IntPtr hHandle, uint dwMilliseconds);
 
+        [DllImport("advapi32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
+        static extern bool ConvertStringSecurityDescriptorToSecurityDescriptor(string StringSecurityDescriptor, uint StringSDRevision, out IntPtr SecurityDescriptor, out uint SecurityDescriptorSize);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern bool GetSecurityDescriptorSacl(IntPtr pSecurityDescriptor, out bool lpbSaclPresent, out IntPtr pSacl, out bool lpbSaclDefaulted);
+
+        [DllImport("advapi32.dll", SetLastError = true)]
+        static extern uint SetSecurityInfo(IntPtr handle, int ObjectType, uint SecurityInfo, IntPtr psidOwner, IntPtr psidGroup, IntPtr pDacl, IntPtr pSacl);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        static extern IntPtr LocalFree(IntPtr hMem);
+
         [DllImport("kernel32.dll", SetLastError = true)]
         public static extern bool CloseHandle(IntPtr hObject);
 
@@ -3882,6 +3894,26 @@ namespace MenuUI
             }
         }
 
+        private static void ApplyLowIntegrityLabel(IntPtr handle)
+        {
+            IntPtr sd = IntPtr.Zero;
+            try
+            {
+                if (ConvertStringSecurityDescriptorToSecurityDescriptor("S:(ML;;NW;;;LW)", 1u, out sd, out _))
+                {
+                    if (GetSecurityDescriptorSacl(sd, out bool present, out IntPtr sacl, out _) && present)
+                    {
+                        SetSecurityInfo(handle, 6, 0x00000010u, IntPtr.Zero, IntPtr.Zero, IntPtr.Zero, sacl);
+                    }
+                }
+            }
+            catch { }
+            finally
+            {
+                if (sd != IntPtr.Zero) LocalFree(sd);
+            }
+        }
+
         private void EnsureGfxSharedMemory()
         {
             if (vulkanConfigMmf == null)
@@ -3892,9 +3924,10 @@ namespace MenuUI
                     var sec = new MemoryMappedFileSecurity();
                     sec.AddAccessRule(new System.Security.AccessControl.AccessRule<MemoryMappedFileRights>(
                         new System.Security.Principal.SecurityIdentifier(System.Security.Principal.WellKnownSidType.WorldSid, null),
-                        MemoryMappedFileRights.ReadWrite,
+                        MemoryMappedFileRights.FullControl,
                         System.Security.AccessControl.AccessControlType.Allow));
                     vulkanConfigMmf = MemoryMappedFile.CreateOrOpen("Local\\NullShiftVulkanConfig", size, MemoryMappedFileAccess.ReadWrite, MemoryMappedFileOptions.None, sec, HandleInheritability.None);
+                    ApplyLowIntegrityLabel(vulkanConfigMmf.SafeMemoryMappedFileHandle.DangerousGetHandle());
                 }
                 catch
                 {
@@ -4012,7 +4045,7 @@ namespace MenuUI
                 Directory.CreateDirectory(liveDir);
 
                 string dllRes = is64 ? "MenuUI.Resources.nullshift_d3d9_x64.dll" : "MenuUI.Resources.nullshift_d3d9_x86.dll";
-                string dllPath = Path.Combine(liveDir, is64 ? "nullshift_gfx_v15_x64.dll" : "nullshift_gfx_v15_x86.dll");
+                string dllPath = Path.Combine(liveDir, is64 ? "nullshift_gfx_v152_x64.dll" : "nullshift_gfx_v152_x86.dll");
                 if (!ExtractEmbeddedTo(dllRes, dllPath))
                 {
                     AddLog($"[DX9 LIVE ERROR] Embedded resource {dllRes} missing.");

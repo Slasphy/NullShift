@@ -43,7 +43,6 @@ struct NullShiftGfxSharedConfig {
 
 typedef IDirect3D9* (WINAPI* PFN_Direct3DCreate9)(UINT);
 typedef HRESULT (WINAPI* PFN_Direct3DCreate9Ex)(UINT, IDirect3D9Ex**);
-typedef HRESULT (STDMETHODCALLTYPE* PFN_D3D9EndScene)(IDirect3DDevice9*);
 typedef HRESULT (STDMETHODCALLTYPE* PFN_D3D9SetRenderState)(IDirect3DDevice9*, D3DRENDERSTATETYPE, DWORD);
 typedef HRESULT (STDMETHODCALLTYPE* PFN_D3D9DrawPrimitive)(IDirect3DDevice9*, D3DPRIMITIVETYPE, UINT, UINT);
 typedef HRESULT (STDMETHODCALLTYPE* PFN_D3D9DrawIndexedPrimitive)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT);
@@ -58,14 +57,14 @@ typedef void (STDMETHODCALLTYPE* PFN_D3D11DrawIndexed)(ID3D11DeviceContext*, UIN
 typedef void (STDMETHODCALLTYPE* PFN_D3D11Draw)(ID3D11DeviceContext*, UINT, UINT);
 typedef void (STDMETHODCALLTYPE* PFN_D3D11DrawIndexedInstanced)(ID3D11DeviceContext*, UINT, UINT, UINT, INT, UINT);
 typedef void (STDMETHODCALLTYPE* PFN_D3D11DrawInstanced)(ID3D11DeviceContext*, UINT, UINT, UINT, UINT);
-typedef void (STDMETHODCALLTYPE* PFN_D3D11RSSetState)(ID3D11DeviceContext*, ID3D11RasterizerState*);
-typedef void (STDMETHODCALLTYPE* PFN_D3D11OMSetDepthStencilState)(ID3D11DeviceContext*, ID3D11DepthStencilState*, UINT);
-typedef void (STDMETHODCALLTYPE* PFN_D3D11OMSetBlendState)(ID3D11DeviceContext*, ID3D11BlendState*, const FLOAT[4], UINT);
+typedef void (STDMETHODCALLTYPE* PFN_D3D11DrawIndexedInstancedIndirect)(ID3D11DeviceContext*, ID3D11Buffer*, UINT);
+typedef void (STDMETHODCALLTYPE* PFN_D3D11DrawInstancedIndirect)(ID3D11DeviceContext*, ID3D11Buffer*, UINT);
 
-struct PatchedSlot {
-    void** vtable;
-    int index;
-    void* origFn;
+struct InlineHookRecord {
+    uint8_t* target;
+    uint8_t origBytes[16];
+    size_t patchLen;
+    void* trampPage;
 };
 
 struct D3D11DeviceCache {
@@ -79,9 +78,8 @@ struct D3D11DeviceCache {
 
 static HMODULE g_selfModule = nullptr;
 static std::mutex g_hookMutex;
-static std::vector<PatchedSlot> g_patchedSlots;
+static std::vector<InlineHookRecord> g_inlineHooks;
 
-static PFN_D3D9EndScene g_origD9EndScene = nullptr;
 static PFN_D3D9SetRenderState g_origD9SetRenderState = nullptr;
 static PFN_D3D9DrawPrimitive g_origD9DrawPrimitive = nullptr;
 static PFN_D3D9DrawIndexedPrimitive g_origD9DrawIndexedPrimitive = nullptr;
@@ -92,6 +90,8 @@ static PFN_D3D11DrawIndexed g_origD11DrawIndexed = nullptr;
 static PFN_D3D11Draw g_origD11Draw = nullptr;
 static PFN_D3D11DrawIndexedInstanced g_origD11DrawIndexedInstanced = nullptr;
 static PFN_D3D11DrawInstanced g_origD11DrawInstanced = nullptr;
+static PFN_D3D11DrawIndexedInstancedIndirect g_origD11DrawIndexedInstancedIndirect = nullptr;
+static PFN_D3D11DrawInstancedIndirect g_origD11DrawInstancedIndirect = nullptr;
 
 static std::mutex g_d11CacheMutex;
 static std::unordered_map<ID3D11Device*, D3D11DeviceCache> g_d11Cache;
@@ -102,20 +102,184 @@ static volatile LONG g_shuttingDown = 0;
 static volatile LONG g_apiFlags = 0;
 static volatile LONG g_drawCounter = 0;
 
+static size_t DecodeSingleInstructionLen(const uint8_t* p) {
+    size_t i = 0;
+    while (p[i] == 0x66 || p[i] == 0x67 || p[i] == 0xF0 || p[i] == 0xF2 || p[i] == 0xF3 || p[i] == 0x2E || p[i] == 0x3E || p[i] == 0x64 || p[i] == 0x65) i++;
+#ifdef _WIN64
+    bool hasRex = false;
+    if ((p[i] & 0xF0) == 0x40) { hasRex = true; i++; }
+#endif
+    uint8_t op = p[i++];
+    if (op == 0x90 || (op >= 0x50 && op <= 0x5F) || op == 0xC3 || op == 0xCC) return i;
+    if (op == 0xEB || (op >= 0x70 && op <= 0x7F)) return i + 1;
+    if (op == 0xE8 || op == 0xE9) return i + 4;
+    if (op >= 0xB8 && op <= 0xBF) {
+#ifdef _WIN64
+        return i + ((hasRex && (p[i - 2] & 0x08)) ? 8 : 4);
+#else
+        return i + 4;
+#endif
+    }
+
+    auto modrmLen = [&](bool hasImm8, bool hasImm32) -> size_t {
+        uint8_t modrm = p[i++];
+        uint8_t mod = (modrm >> 6) & 3;
+        uint8_t rm = modrm & 7;
+        if (mod != 3 && rm == 4) i++;
+        if (mod == 0 && rm == 5) i += 4;
+        else if (mod == 1) i += 1;
+        else if (mod == 2) i += 4;
+        if (hasImm8) i += 1;
+        if (hasImm32) i += 4;
+        return i;
+    };
+
+    if (op == 0x83 || op == 0xC1) return modrmLen(true, false);
+    if (op == 0x81 || op == 0xC7) return modrmLen(false, true);
+    if (op == 0x85 || op == 0x88 || op == 0x89 || op == 0x8A || op == 0x8B || op == 0x8D || op == 0x33 || op == 0x31 || op == 0x39 || op == 0x3B || op == 0x2B || op == 0x03 || op == 0x01 || op == 0xFF) {
+        return modrmLen(false, false);
+    }
+    if (op == 0x0F) {
+        uint8_t op2 = p[i++];
+        if (op2 >= 0x80 && op2 <= 0x8F) return i + 4;
+        if (op2 == 0x1F || op2 == 0xB6 || op2 == 0xB7 || op2 == 0xBE || op2 == 0xBF || op2 == 0xAF) return modrmLen(false, false);
+    }
+    return 0;
+}
+
+static size_t CalcPatchLen(const uint8_t* target, size_t minBytes) {
+    size_t total = 0;
+    while (total < minBytes) {
+        size_t len = DecodeSingleInstructionLen(target + total);
+        if (len == 0 || total + len > 15) return 0;
+        total += len;
+    }
+    return total;
+}
+
+static void* AllocNearPage(void* target) {
+#ifdef _WIN64
+    uintptr_t base = (uintptr_t)target;
+    const uintptr_t gran = 0x10000;
+    uintptr_t aligned = (base & ~(gran - 1));
+    for (int step = 1; step < 4096; step++) {
+        uintptr_t candUp = aligned + (uintptr_t)step * gran;
+        if (candUp > base && (candUp - base) < 0x70000000ULL) {
+            void* mem = VirtualAlloc((void*)candUp, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+            if (mem) return mem;
+        }
+        if (aligned > (uintptr_t)step * gran) {
+            uintptr_t candDn = aligned - (uintptr_t)step * gran;
+            if ((base - candDn) < 0x70000000ULL) {
+                void* mem = VirtualAlloc((void*)candDn, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+                if (mem) return mem;
+            }
+        }
+    }
+    return nullptr;
+#else
+    return VirtualAlloc(nullptr, 0x1000, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+#endif
+}
+
+static bool InstallInlineHook(void* targetFn, void* hookFn, void** origTrampOut) {
+    if (!targetFn || !hookFn || !origTrampOut) return false;
+    uint8_t* target = (uint8_t*)targetFn;
+    for (const auto& h : g_inlineHooks) {
+        if (h.target == target) return true;
+    }
+
+    size_t patchLen = CalcPatchLen(target, 5);
+    if (patchLen < 5) return false;
+
+    uint8_t* page = (uint8_t*)AllocNearPage(target);
+    if (!page) return false;
+
+    uint8_t* origStub = page;
+    std::memcpy(origStub, target, patchLen);
+#ifdef _WIN64
+    origStub[patchLen + 0] = 0xFF;
+    origStub[patchLen + 1] = 0x25;
+    *(uint32_t*)(origStub + patchLen + 2) = 0;
+    *(uint64_t*)(origStub + patchLen + 6) = (uint64_t)(target + patchLen);
+
+    uint8_t* relayStub = page + 64;
+    relayStub[0] = 0xFF;
+    relayStub[1] = 0x25;
+    *(uint32_t*)(relayStub + 2) = 0;
+    *(uint64_t*)(relayStub + 6) = (uint64_t)hookFn;
+    intptr_t rel = (intptr_t)relayStub - (intptr_t)(target + 5);
+#else
+    origStub[patchLen] = 0xE9;
+    *(int32_t*)(origStub + patchLen + 1) = (int32_t)((target + patchLen) - (origStub + patchLen + 5));
+    intptr_t rel = (intptr_t)hookFn - (intptr_t)(target + 5);
+#endif
+
+    InlineHookRecord rec{};
+    rec.target = target;
+    rec.patchLen = patchLen;
+    rec.trampPage = page;
+    std::memcpy(rec.origBytes, target, patchLen);
+
+    if (*origTrampOut == nullptr) {
+        *origTrampOut = origStub;
+    }
+
+    DWORD oldProt = 0;
+    if (!VirtualProtect(target, patchLen, PAGE_EXECUTE_READWRITE, &oldProt)) {
+        VirtualFree(page, 0, MEM_RELEASE);
+        return false;
+    }
+    target[0] = 0xE9;
+    *(int32_t*)(target + 1) = (int32_t)rel;
+    for (size_t k = 5; k < patchLen; k++) target[k] = 0x90;
+    FlushInstructionCache(GetCurrentProcess(), target, patchLen);
+    VirtualProtect(target, patchLen, oldProt, &oldProt);
+
+    g_inlineHooks.push_back(rec);
+    return true;
+}
+
+static void RemoveAllInlineHooks() {
+    std::lock_guard<std::mutex> lock(g_hookMutex);
+    for (auto it = g_inlineHooks.rbegin(); it != g_inlineHooks.rend(); ++it) {
+        DWORD oldProt = 0;
+        if (VirtualProtect(it->target, it->patchLen, PAGE_EXECUTE_READWRITE, &oldProt)) {
+            std::memcpy(it->target, it->origBytes, it->patchLen);
+            FlushInstructionCache(GetCurrentProcess(), it->target, it->patchLen);
+            VirtualProtect(it->target, it->patchLen, oldProt, &oldProt);
+        }
+    }
+    Sleep(80);
+    for (auto& h : g_inlineHooks) {
+        if (h.trampPage) VirtualFree(h.trampPage, 0, MEM_RELEASE);
+    }
+    g_inlineHooks.clear();
+}
+
 static void SyncSharedMemory() {
-    HANDLE hMap = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, L"Local\\NullShiftVulkanConfig");
+    bool canWrite = true;
+    HANDLE hMap = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, L"Local\\NullShiftVulkanConfig");
     if (!hMap) {
-        hMap = OpenFileMappingW(FILE_MAP_ALL_ACCESS, FALSE, L"Global\\NullShiftVulkanConfig");
+        hMap = OpenFileMappingW(FILE_MAP_READ | FILE_MAP_WRITE, FALSE, L"Global\\NullShiftVulkanConfig");
+    }
+    if (!hMap) {
+        canWrite = false;
+        hMap = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Local\\NullShiftVulkanConfig");
+        if (!hMap) hMap = OpenFileMappingW(FILE_MAP_READ, FALSE, L"Global\\NullShiftVulkanConfig");
     }
     if (!hMap) {
         InterlockedExchange(&g_cfgValid, 0);
         return;
     }
-    NullShiftGfxSharedConfig* view = (NullShiftGfxSharedConfig*)MapViewOfFile(hMap, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(NullShiftGfxSharedConfig));
+    DWORD mapAccess = canWrite ? (FILE_MAP_READ | FILE_MAP_WRITE) : FILE_MAP_READ;
+    NullShiftGfxSharedConfig* view = (NullShiftGfxSharedConfig*)MapViewOfFile(hMap, mapAccess, 0, 0, sizeof(NullShiftGfxSharedConfig));
     if (view) {
         if (view->magic == 0x4E53564Bu) {
-            view->liveApiFlags = (uint32_t)InterlockedCompareExchange(&g_apiFlags, 0, 0);
-            view->liveDrawCalls = (uint32_t)InterlockedCompareExchange(&g_drawCounter, 0, 0);
+            if (canWrite) {
+                view->liveApiFlags = (uint32_t)InterlockedCompareExchange(&g_apiFlags, 0, 0);
+                view->liveDrawCalls = (uint32_t)InterlockedCompareExchange(&g_drawCounter, 0, 0);
+            }
             if (view->enabled == 1u) {
                 std::memcpy(&g_cfg, view, sizeof(NullShiftGfxSharedConfig));
                 InterlockedExchange(&g_cfgValid, 1);
@@ -133,32 +297,6 @@ static void SyncSharedMemory() {
         InterlockedExchange(&g_cfgValid, 0);
     }
     CloseHandle(hMap);
-}
-
-static bool PatchVTableSlot(void** vtable, int index, void* hookFn, void** origOut) {
-    if (!vtable || vtable[index] == hookFn) return false;
-    DWORD oldProt = 0;
-    if (!VirtualProtect(&vtable[index], sizeof(void*), PAGE_EXECUTE_READWRITE, &oldProt)) return false;
-    void* orig = vtable[index];
-    if (origOut && *origOut == nullptr) {
-        *origOut = orig;
-    }
-    vtable[index] = hookFn;
-    VirtualProtect(&vtable[index], sizeof(void*), oldProt, &oldProt);
-    g_patchedSlots.push_back({ vtable, index, orig });
-    return true;
-}
-
-static void RestoreAllVTables() {
-    std::lock_guard<std::mutex> lock(g_hookMutex);
-    for (auto it = g_patchedSlots.rbegin(); it != g_patchedSlots.rend(); ++it) {
-        DWORD oldProt = 0;
-        if (VirtualProtect(&it->vtable[it->index], sizeof(void*), PAGE_EXECUTE_READWRITE, &oldProt)) {
-            it->vtable[it->index] = it->origFn;
-            VirtualProtect(&it->vtable[it->index], sizeof(void*), oldProt, &oldProt);
-        }
-    }
-    g_patchedSlots.clear();
 }
 
 static DWORD FloatToDword(float f) {
@@ -196,10 +334,6 @@ static void ApplyD3D9Overrides(IDirect3DDevice9* dev) {
     if (g_cfg.alphaToCoverage) {
         g_origD9SetRenderState(dev, D3DRS_MULTISAMPLEANTIALIAS, TRUE);
     }
-}
-
-static HRESULT STDMETHODCALLTYPE HookD9EndScene(IDirect3DDevice9* dev) {
-    return g_origD9EndScene(dev);
 }
 
 static HRESULT STDMETHODCALLTYPE HookD9SetRenderState(IDirect3DDevice9* dev, D3DRENDERSTATETYPE state, DWORD value) {
@@ -261,16 +395,15 @@ static HRESULT STDMETHODCALLTYPE HookD9DrawIndexedPrimitiveUP(IDirect3DDevice9* 
     return g_origD9DrawIndexedPrimitiveUP(dev, pt, minV, numV, primCount, idxData, idxFmt, vData, stride);
 }
 
-static void HookD3D9VTable(IDirect3DDevice9* dev) {
+static void HookD3D9Methods(IDirect3DDevice9* dev) {
     if (!dev) return;
     std::lock_guard<std::mutex> lock(g_hookMutex);
     void** vt = *(void***)dev;
-    PatchVTableSlot(vt, 42, (void*)HookD9EndScene, (void**)&g_origD9EndScene);
-    PatchVTableSlot(vt, 57, (void*)HookD9SetRenderState, (void**)&g_origD9SetRenderState);
-    PatchVTableSlot(vt, 81, (void*)HookD9DrawPrimitive, (void**)&g_origD9DrawPrimitive);
-    PatchVTableSlot(vt, 82, (void*)HookD9DrawIndexedPrimitive, (void**)&g_origD9DrawIndexedPrimitive);
-    PatchVTableSlot(vt, 83, (void*)HookD9DrawPrimitiveUP, (void**)&g_origD9DrawPrimitiveUP);
-    PatchVTableSlot(vt, 84, (void*)HookD9DrawIndexedPrimitiveUP, (void**)&g_origD9DrawIndexedPrimitiveUP);
+    InstallInlineHook(vt[57], (void*)HookD9SetRenderState, (void**)&g_origD9SetRenderState);
+    InstallInlineHook(vt[81], (void*)HookD9DrawPrimitive, (void**)&g_origD9DrawPrimitive);
+    InstallInlineHook(vt[82], (void*)HookD9DrawIndexedPrimitive, (void**)&g_origD9DrawIndexedPrimitive);
+    InstallInlineHook(vt[83], (void*)HookD9DrawPrimitiveUP, (void**)&g_origD9DrawPrimitiveUP);
+    InstallInlineHook(vt[84], (void*)HookD9DrawIndexedPrimitiveUP, (void**)&g_origD9DrawIndexedPrimitiveUP);
 }
 
 static bool NeedsD3D11RasterOverride(const NullShiftGfxSharedConfig& c) {
@@ -437,14 +570,34 @@ static void STDMETHODCALLTYPE HookD11DrawInstanced(ID3D11DeviceContext* ctx, UIN
     EndD3D11Overrides(ctx, saved);
 }
 
-static void HookD3D11ContextVTable(ID3D11DeviceContext* ctx) {
+static void STDMETHODCALLTYPE HookD11DrawIndexedInstancedIndirect(ID3D11DeviceContext* ctx, ID3D11Buffer* buf, UINT offset) {
+    InterlockedIncrement(&g_drawCounter);
+    if (g_cfgValid && g_cfg.rasterizerDiscard) return;
+    D3D11SavedStates saved{};
+    BeginD3D11Overrides(ctx, saved);
+    g_origD11DrawIndexedInstancedIndirect(ctx, buf, offset);
+    EndD3D11Overrides(ctx, saved);
+}
+
+static void STDMETHODCALLTYPE HookD11DrawInstancedIndirect(ID3D11DeviceContext* ctx, ID3D11Buffer* buf, UINT offset) {
+    InterlockedIncrement(&g_drawCounter);
+    if (g_cfgValid && g_cfg.rasterizerDiscard) return;
+    D3D11SavedStates saved{};
+    BeginD3D11Overrides(ctx, saved);
+    g_origD11DrawInstancedIndirect(ctx, buf, offset);
+    EndD3D11Overrides(ctx, saved);
+}
+
+static void HookD3D11ContextMethods(ID3D11DeviceContext* ctx) {
     if (!ctx) return;
     std::lock_guard<std::mutex> lock(g_hookMutex);
     void** vt = *(void***)ctx;
-    PatchVTableSlot(vt, 12, (void*)HookD11DrawIndexed, (void**)&g_origD11DrawIndexed);
-    PatchVTableSlot(vt, 13, (void*)HookD11Draw, (void**)&g_origD11Draw);
-    PatchVTableSlot(vt, 20, (void*)HookD11DrawIndexedInstanced, (void**)&g_origD11DrawIndexedInstanced);
-    PatchVTableSlot(vt, 21, (void*)HookD11DrawInstanced, (void**)&g_origD11DrawInstanced);
+    InstallInlineHook(vt[12], (void*)HookD11DrawIndexed, (void**)&g_origD11DrawIndexed);
+    InstallInlineHook(vt[13], (void*)HookD11Draw, (void**)&g_origD11Draw);
+    InstallInlineHook(vt[20], (void*)HookD11DrawIndexedInstanced, (void**)&g_origD11DrawIndexedInstanced);
+    InstallInlineHook(vt[21], (void*)HookD11DrawInstanced, (void**)&g_origD11DrawInstanced);
+    InstallInlineHook(vt[39], (void*)HookD11DrawIndexedInstancedIndirect, (void**)&g_origD11DrawIndexedInstancedIndirect);
+    InstallInlineHook(vt[40], (void*)HookD11DrawInstancedIndirect, (void**)&g_origD11DrawInstancedIndirect);
 }
 
 static bool AttachToLoadedD3D9(HWND hWnd) {
@@ -471,7 +624,7 @@ static bool AttachToLoadedD3D9(HWND hWnd) {
             for (DWORD flags : behaviorList) {
                 IDirect3DDevice9* dev = nullptr;
                 if (SUCCEEDED(d3d->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hWnd, flags, &pp, &dev)) && dev) {
-                    HookD3D9VTable(dev);
+                    HookD3D9Methods(dev);
                     dev->Release();
                     hookedAny = true;
                 }
@@ -487,7 +640,7 @@ static bool AttachToLoadedD3D9(HWND hWnd) {
             for (DWORD flags : behaviorList) {
                 IDirect3DDevice9Ex* devEx = nullptr;
                 if (SUCCEEDED(d3dEx->CreateDeviceEx(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL, hWnd, flags, &pp, nullptr, &devEx)) && devEx) {
-                    HookD3D9VTable(devEx);
+                    HookD3D9Methods(devEx);
                     devEx->Release();
                     hookedAny = true;
                 }
@@ -506,24 +659,26 @@ static bool AttachToLoadedD3D11() {
     if (!pCreate11) return false;
 
     D3D_FEATURE_LEVEL levels[] = { D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_10_1, D3D_FEATURE_LEVEL_10_0 };
-    ID3D11Device* dev = nullptr;
-    ID3D11DeviceContext* immCtx = nullptr;
-    D3D_FEATURE_LEVEL outLvl{};
-    if (FAILED(pCreate11(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, levels, 4, D3D11_SDK_VERSION, &dev, &outLvl, &immCtx)) || !dev || !immCtx) {
-        return false;
+    UINT devFlagsList[2] = { 0, D3D11_CREATE_DEVICE_SINGLETHREADED };
+    bool hookedAny = false;
+
+    for (UINT devFlags : devFlagsList) {
+        ID3D11Device* dev = nullptr;
+        ID3D11DeviceContext* immCtx = nullptr;
+        D3D_FEATURE_LEVEL outLvl{};
+        if (SUCCEEDED(pCreate11(nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, devFlags, levels, 4, D3D11_SDK_VERSION, &dev, &outLvl, &immCtx)) && dev && immCtx) {
+            HookD3D11ContextMethods(immCtx);
+            ID3D11DeviceContext* defCtx = nullptr;
+            if (SUCCEEDED(dev->CreateDeferredContext(0, &defCtx)) && defCtx) {
+                HookD3D11ContextMethods(defCtx);
+                defCtx->Release();
+            }
+            immCtx->Release();
+            dev->Release();
+            hookedAny = true;
+        }
     }
-
-    HookD3D11ContextVTable(immCtx);
-
-    ID3D11DeviceContext* defCtx = nullptr;
-    if (SUCCEEDED(dev->CreateDeferredContext(0, &defCtx)) && defCtx) {
-        HookD3D11ContextVTable(defCtx);
-        defCtx->Release();
-    }
-
-    immCtx->Release();
-    dev->Release();
-    return true;
+    return hookedAny;
 }
 
 static void CleanupD3D11Cache() {
@@ -566,7 +721,7 @@ static DWORD WINAPI LiveHookThread(LPVOID) {
         SyncSharedMemory();
     }
 
-    RestoreAllVTables();
+    RemoveAllInlineHooks();
     Sleep(150);
     CleanupD3D11Cache();
     FreeLibraryAndExitThread(g_selfModule, 0);
