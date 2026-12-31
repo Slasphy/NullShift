@@ -228,6 +228,8 @@ namespace MenuUI
         private string currentTheme = "Dark";
         private bool isAlwaysOnTop = false;
         private bool isVulkanLayerEnabled = false;
+        private bool isDx9ProxyActive = false;
+        private string deployedDx9ProxyPath = null;
         private MemoryMappedFile vulkanConfigMmf = null;
         private string vulkanLayerManifestPath = null;
         private string lagSfxDir = null;
@@ -927,7 +929,7 @@ namespace MenuUI
                 if (isVisualFxEnabled)
                 {
                     RestoreDefaultVisualFx();
-                UnregisterVulkanLayer();
+                UnregisterVulkanLayer(true);
                     isVisualFxEnabled = false;
                 }
 
@@ -3784,10 +3786,10 @@ namespace MenuUI
                 if (RegisterVulkanLayer())
                 {
                     isVulkanLayerEnabled = true;
-                    VulkanLayerToggleBtn.Content = "LAYER: ON";
+                    VulkanLayerToggleBtn.Content = "VULKAN: ON";
                     VulkanLayerToggleBtn.Background = (Brush)new BrushConverter().ConvertFrom("#10B981");
                     VulkanLayerToggleBtn.Foreground = (Brush)new BrushConverter().ConvertFrom("#09090B");
-                    TxtVulkanLayerStatus.Text = "Layer: ACTIVE (HKCU ImplicitLayers — launch Vulkan app)";
+                    UpdateGfxBridgeStatusText();
                     UpdateVulkanSharedConfig();
                     AddLog("[VULKAN LAYER] VK_LAYER_NULLSHIFT_override registered and active.");
                 }
@@ -3796,11 +3798,116 @@ namespace MenuUI
             {
                 UnregisterVulkanLayer();
                 isVulkanLayerEnabled = false;
-                VulkanLayerToggleBtn.Content = "LAYER: OFF";
+                VulkanLayerToggleBtn.Content = "VULKAN: OFF";
                 VulkanLayerToggleBtn.Background = (Brush)new BrushConverter().ConvertFrom("#EF4444");
                 VulkanLayerToggleBtn.Foreground = Brushes.White;
-                TxtVulkanLayerStatus.Text = "Layer: OFF (Enable before launching Vulkan game/app)";
+                UpdateGfxBridgeStatusText();
                 AddLog("[VULKAN LAYER] VK_LAYER_NULLSHIFT_override unregistered.");
+            }
+        }
+
+        private void UpdateGfxBridgeStatusText()
+        {
+            if (TxtVulkanLayerStatus == null) return;
+            string vk = isVulkanLayerEnabled ? "Vulkan: ON" : "Vulkan: OFF";
+            string dx9 = isDx9ProxyActive && !string.IsNullOrEmpty(deployedDx9ProxyPath)
+                ? $"DX9 Proxy: LIVE ({Path.GetFileName(Path.GetDirectoryName(deployedDx9ProxyPath))})"
+                : "DX9 Proxy: Not deployed";
+            TxtVulkanLayerStatus.Text = $"{vk}  |  {dx9}";
+        }
+
+        private static bool IsExe64Bit(string exePath)
+        {
+            using (var fs = new FileStream(exePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+            using (var br = new BinaryReader(fs))
+            {
+                fs.Seek(0x3C, SeekOrigin.Begin);
+                int peOffset = br.ReadInt32();
+                fs.Seek(peOffset + 4, SeekOrigin.Begin);
+                ushort machine = br.ReadUInt16();
+                return machine == 0x8664;
+            }
+        }
+
+        private void EnsureGfxSharedMemory()
+        {
+            if (vulkanConfigMmf == null)
+            {
+                vulkanConfigMmf = MemoryMappedFile.CreateOrOpen("Local\\NullShiftVulkanConfig", Marshal.SizeOf(typeof(NullShiftVulkanSharedConfig)));
+            }
+        }
+
+        private void InstallDx9Proxy_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                var dlg = new OpenFileDialog
+                {
+                    Title = "Select DirectX 9 Game / Application Executable",
+                    Filter = "Executable (*.exe)|*.exe"
+                };
+                if (dlg.ShowDialog() != true) return;
+
+                string exePath = dlg.FileName;
+                string gameDir = Path.GetDirectoryName(exePath);
+                bool is64 = IsExe64Bit(exePath);
+                string resName = is64 ? "MenuUI.Resources.nullshift_d3d9_x64.dll" : "MenuUI.Resources.nullshift_d3d9_x86.dll";
+                string destDll = Path.Combine(gameDir, "d3d9.dll");
+
+                using (Stream stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resName))
+                {
+                    if (stream == null)
+                    {
+                        AddLog($"[DX9 PROXY ERROR] Embedded resource {resName} missing.");
+                        return;
+                    }
+                    using (var fs = new FileStream(destDll, FileMode.Create, FileAccess.Write, FileShare.Read))
+                    {
+                        stream.CopyTo(fs);
+                    }
+                }
+
+                deployedDx9ProxyPath = destDll;
+                isDx9ProxyActive = true;
+                EnsureGfxSharedMemory();
+                UpdateVulkanSharedConfig();
+                UpdateGfxBridgeStatusText();
+                AddLog($"[DX9 PROXY] Deployed {(is64 ? "x64" : "x86")} d3d9.dll -> {destDll}. Launch the game to toggle overrides live!");
+            }
+            catch (Exception ex)
+            {
+                AddLog($"[DX9 PROXY ERROR] {ex.Message}");
+            }
+        }
+
+        private void RemoveDx9Proxy_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                string target = deployedDx9ProxyPath;
+                if (string.IsNullOrEmpty(target) || !File.Exists(target))
+                {
+                    var dlg = new OpenFileDialog
+                    {
+                        Title = "Select d3d9.dll Proxy to Remove",
+                        Filter = "DirectX 9 Proxy (d3d9.dll)|d3d9.dll"
+                    };
+                    if (dlg.ShowDialog() != true) return;
+                    target = dlg.FileName;
+                }
+
+                File.Delete(target);
+                if (string.Equals(target, deployedDx9ProxyPath, StringComparison.OrdinalIgnoreCase))
+                {
+                    deployedDx9ProxyPath = null;
+                    isDx9ProxyActive = false;
+                }
+                UpdateGfxBridgeStatusText();
+                AddLog($"[DX9 PROXY] Removed {target}.");
+            }
+            catch (Exception ex)
+            {
+                AddLog($"[DX9 PROXY ERROR] Could not remove (close game first): {ex.Message}");
             }
         }
 
@@ -3869,11 +3976,11 @@ namespace MenuUI
             }
         }
 
-        private void UnregisterVulkanLayer()
+        private void UnregisterVulkanLayer(bool forceCloseMmf = false)
         {
             try
             {
-                if (vulkanConfigMmf != null)
+                if (vulkanConfigMmf != null && (forceCloseMmf || !isDx9ProxyActive))
                 {
                     try
                     {
@@ -3937,7 +4044,7 @@ namespace MenuUI
 
         private void UpdateVulkanSharedConfig()
         {
-            if (!isVulkanLayerEnabled || vulkanConfigMmf == null) return;
+            if ((!isVulkanLayerEnabled && !isDx9ProxyActive) || vulkanConfigMmf == null) return;
             try
             {
                 uint mask = 0x08u;

@@ -15,7 +15,7 @@ A modern, dark-themed Windows desktop utility combining a multi-threaded C++17 m
 - **Coordinates & Teleport**
   - Base address + multi-level pointer chain resolver, live X/Y/Z preview, axis nudge controls, and hotkey-bound saved locations
 - **Vulkan / DirectX Post-FX (`Visuals FX`)**
-  - Native **Vulkan Implicit Layer (`VK_LAYER_NULLSHIFT_override`)**: force-enables `VkPhysicalDeviceFeatures` (`fillModeNonSolid`, `wideLines`, `depthClamp`, `depthBiasClamp`, `samplerAnisotropy`, `sampleRateShading`, `logicOp`, `alphaToOne`) and overrides `VkGraphicsPipelineCreateInfo` (`VK_POLYGON_MODE_LINE` Wireframe / `POINT`, Cull Mode, Front Face, Line Width, Depth Test/Write/Clamp, Depth Bias, Color Write Mask, Logic Op, Sample Shading, Alpha-to-Coverage)
+  - Native **Vulkan Implicit Layer (`VK_LAYER_NULLSHIFT_override`)** + **Universal DirectX 9 Proxy (`d3d9.dll` x86 & x64)**: force-enables `VkPhysicalDeviceFeatures` (`fillModeNonSolid`, `wideLines`, `depthClamp`, `depthBiasClamp`, `samplerAnisotropy`, `sampleRateShading`, `logicOp`, `alphaToOne`) and overrides Wireframe (`VK_POLYGON_MODE_LINE` / `D3DFILL_WIREFRAME`), Point Mode, Cull Mode, Front Face, Line Width, Depth Test / See-Through (`D3DRS_ZENABLE`), Depth Write, Depth Bias, Rasterizer Discard, Color Write Mask (`R/G/B`), Logic Op, Sample Shading, and Alpha-to-Coverage (live real-time toggling in DirectX 9!)
   - Vulkan HDR Tone Mapping (`ACES Filmic`, `Reinhard`, `Reinhard Extended`, `Uncharted 2`), HDR Exposure, Shadow Lift, Bloom Lift, Chromatic FX, Edge Contrast, Hue/Temperature/Tint, per-channel Color Write Mask (`R/G/B`), Channel Permutation (`RGB/BGR/GRB/...`), Color Vision filters, and 9 quick presets with automatic display restore on exit
 - **Macro, Trigger Bot & Key Remapper**
   - Auto-clicker, Left/Right auto-hold, pixel-change trigger bot (center or cursor-follow), and real-time key remapper
@@ -30,7 +30,7 @@ A modern, dark-themed Windows desktop utility combining a multi-threaded C++17 m
 
 ## Download
 
-Download the latest versioned standalone executable from the **[Releases](../../releases)** page (`NullShift-v1.2.0.exe`).
+Download the latest versioned standalone executable from the **[Releases](../../releases)** page (`NullShift-v1.3.0.exe`).
 
 ## Building from Source
 

@@ -126,6 +126,8 @@
   <ItemGroup>
     <EmbeddedResource Include="Resources\lag_engine.exe" />
     <EmbeddedResource Include="Resources\nullshift_vk_layer.dll" />
+    <EmbeddedResource Include="Resources\nullshift_d3d9_x86.dll" />
+    <EmbeddedResource Include="Resources\nullshift_d3d9_x64.dll" />
   </ItemGroup>
   <Import Project="$(MSBuildToolsPath)\Microsoft.CSharp.targets" />
   <Import Project="..\packages\Fody.6.8.2\build\Fody.targets" Condition="Exists('..\packages\Fody.6.8.2\build\Fody.targets')" />

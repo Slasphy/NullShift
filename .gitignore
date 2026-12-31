@@ -25,6 +25,9 @@ lua_engine/Release/
 vk_layer/x64/
 vk_layer/Debug/
 vk_layer/Release/
+d3d9_proxy/x64/
+d3d9_proxy/Debug/
+d3d9_proxy/Release/
 *.user
 *.slnLaunch.user
 *.aps
