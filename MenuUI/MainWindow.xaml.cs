@@ -185,6 +185,12 @@ namespace MenuUI
         private GAMMA_RAMP originalGammaRamp;
         private bool suppressVisualEvents = false;
         private int bindVisualFx = 0;
+        private int bindGfxWireframe = 0;
+        private int bindGfxSeeThrough = 0;
+        private int bindGfxNoDepthWrite = 0;
+        private int bindGfxNoCull = 0;
+        private int bindGfxDepthBias = 0;
+        private int bindGfxHideGeo = 0;
 
         const uint PROCESS_SUSPEND_RESUME = 0x0800;
 
@@ -271,6 +277,7 @@ namespace MenuUI
         private bool isAlwaysOnTop = false;
         private bool isVulkanLayerEnabled = false;
         private bool isDx9ProxyActive = false;
+        private int attachedGfxPid = 0;
         private string deployedDx9ProxyPath = null;
         private MemoryMappedFile vulkanConfigMmf = null;
         private string vulkanLayerManifestPath = null;
@@ -1208,12 +1215,14 @@ namespace MenuUI
             UnlockAllMemoryCards_Click(null, null);
 
             bindGodMode = bindAddCoord = bindAutoClick = bindHoldL = bindHoldR = bindVisualFx = 0;
+            bindGfxWireframe = bindGfxSeeThrough = bindGfxNoDepthWrite = bindGfxNoCull = bindGfxDepthBias = bindGfxHideGeo = 0;
             bindLuaRun = bindLuaStop = bindProcessFreeze = bindTimeDilation = bindDirectionToggle = 0;
             bindRemapperTrigger = bindRemapperTarget = 0;
             bindTrigger = 0x06;
             bindLagToggle = 0x75;
 
             BtnBindGodMode.Content = BtnBindAddCoord.Content = BtnBindAutoClick.Content = BtnBindHoldL.Content = BtnBindHoldR.Content = BtnBindVisualFx.Content = "[Unbound]";
+            BtnBindGfxWireframe.Content = BtnBindGfxSeeThrough.Content = BtnBindGfxNoDepthWrite.Content = BtnBindGfxNoCull.Content = BtnBindGfxDepthBias.Content = BtnBindGfxHideGeo.Content = "[Key]";
             BtnBindFreeze.Content = BtnBindTimeDilation.Content = BtnBindDirectionToggle.Content = "[Unbound]";
             BtnBindLuaRun.Content = BtnBindLuaStop.Content = "[Key]";
             BtnBindRemapTrigger.Content = "[Trigger]";
@@ -2440,6 +2449,12 @@ namespace MenuUI
             else if (currentBindingAction == "LUA_STOP") bindLuaStop = vk;
             else if (currentBindingAction == "DIRECTION_TOGGLE") bindDirectionToggle = vk;
             else if (currentBindingAction == "VISUAL_FX") bindVisualFx = vk;
+            else if (currentBindingAction == "GFX_WIREFRAME") bindGfxWireframe = vk;
+            else if (currentBindingAction == "GFX_SEETHROUGH") bindGfxSeeThrough = vk;
+            else if (currentBindingAction == "GFX_NODEPTHWRITE") bindGfxNoDepthWrite = vk;
+            else if (currentBindingAction == "GFX_NOCULL") bindGfxNoCull = vk;
+            else if (currentBindingAction == "GFX_DEPTHBIAS") bindGfxDepthBias = vk;
+            else if (currentBindingAction == "GFX_HIDEGEO") bindGfxHideGeo = vk;
             else if (currentBindingAction.StartsWith("TP_"))
             {
                 tpBinds[currentBindingAction.Substring(3)] = vk;
@@ -2518,6 +2533,12 @@ namespace MenuUI
             CheckAndExecuteBind(bindLagToggle, () => ToggleLag_Click(null, null));
             CheckAndExecuteBind(bindDirectionToggle, () => ToggleDirection_Shortcut());
             CheckAndExecuteBind(bindVisualFx, () => ToggleVisualFx_Click(null, null));
+            CheckAndExecuteBind(bindGfxWireframe, () => ToggleGfxWireframe_Click(null, null));
+            CheckAndExecuteBind(bindGfxSeeThrough, () => ToggleGfxSeeThrough_Click(null, null));
+            CheckAndExecuteBind(bindGfxNoDepthWrite, () => ToggleGfxNoDepthWrite_Click(null, null));
+            CheckAndExecuteBind(bindGfxNoCull, () => ToggleGfxNoCull_Click(null, null));
+            CheckAndExecuteBind(bindGfxDepthBias, () => ToggleGfxDepthBias_Click(null, null));
+            CheckAndExecuteBind(bindGfxHideGeo, () => ToggleGfxHideGeo_Click(null, null));
 
             if (isRemapperEnabled && bindRemapperTrigger != 0 && bindRemapperTarget != 0)
             {
@@ -3220,7 +3241,7 @@ namespace MenuUI
         private async void LiveValueTimer_Tick(object sender, EventArgs e)
         {
             if (isClosing) return;
-            if (isDx9ProxyActive && VisualTab.Visibility == Visibility.Visible)
+            if (isDx9ProxyActive)
             {
                 PollLiveGfxTelemetry();
             }
@@ -3857,7 +3878,34 @@ namespace MenuUI
 
         private void PollLiveGfxTelemetry()
         {
-            if (!isDx9ProxyActive || vulkanConfigMmf == null || TxtVulkanLayerStatus == null) return;
+            if (!isDx9ProxyActive) return;
+            if (attachedGfxPid > 0)
+            {
+                bool exited = false;
+                try
+                {
+                    using (var proc = Process.GetProcessById(attachedGfxPid))
+                    {
+                        if (proc.HasExited) exited = true;
+                    }
+                }
+                catch
+                {
+                    exited = true;
+                }
+                if (exited)
+                {
+                    string oldTarget = deployedDx9ProxyPath;
+                    attachedGfxPid = 0;
+                    deployedDx9ProxyPath = null;
+                    isDx9ProxyActive = false;
+                    UpdateGfxBridgeStatusText();
+                    AddLog($"[LIVE HOOK] Target app closed ({oldTarget}) — auto-detached.");
+                    return;
+                }
+            }
+
+            if (vulkanConfigMmf == null || TxtVulkanLayerStatus == null || VisualTab.Visibility != Visibility.Visible) return;
             try
             {
                 using (var acc = vulkanConfigMmf.CreateViewAccessor(0, Marshal.SizeOf(typeof(NullShiftVulkanSharedConfig))))
@@ -3876,8 +3924,8 @@ namespace MenuUI
             if (TxtVulkanLayerStatus == null) return;
             string vk = isVulkanLayerEnabled ? "Vulkan: ON" : "Vulkan: OFF";
             string dx9 = isDx9ProxyActive && !string.IsNullOrEmpty(deployedDx9ProxyPath)
-                ? $"DX11/9 Live: ATTACHED ({deployedDx9ProxyPath})"
-                : "DX11/9 Live: Not attached";
+                ? $"Live Hook: ATTACHED ({deployedDx9ProxyPath})"
+                : "Live Hook: Not attached";
             TxtVulkanLayerStatus.Text = $"{vk}  |  {dx9}";
         }
 
@@ -4081,9 +4129,10 @@ namespace MenuUI
 
                 if (exitCode == 0)
                 {
+                    attachedGfxPid = pid;
                     deployedDx9ProxyPath = $"{exeName} (PID {pid})";
                     UpdateGfxBridgeStatusText();
-                    AddLog($"[DX11/9 LIVE] Attached to {exeName} (PID {pid}, {(is64 ? "x64" : "x86")}) — live overrides active!");
+                    AddLog($"[LIVE HOOK] Attached to {exeName} (PID {pid}, {(is64 ? "x64" : "x86")}) — live overrides active!");
                 }
                 else
                 {
@@ -4104,14 +4153,8 @@ namespace MenuUI
         {
             try
             {
-                var menu = new ContextMenu
-                {
-                    Background = (Brush)TryFindResource("BgCard") ?? Brushes.Black,
-                    BorderBrush = (Brush)TryFindResource("BorderSubtle") ?? Brushes.Gray,
-                    BorderThickness = new Thickness(1)
-                };
-
-                var runningList = new List<Tuple<bool, string, int, string, bool>>();
+                GfxProcessListPanel.Children.Clear();
+                var runningList = new List<Tuple<bool, int, string, string, int, bool>>();
                 int selfPid = Process.GetCurrentProcess().Id;
                 string winDir = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
 
@@ -4128,11 +4171,9 @@ namespace MenuUI
                         int apiMask = DetectProcessGfxApiMask(p.Id);
                         bool hasDx = (apiMask & 3) != 0;
                         string exeName = Path.GetFileName(exePath);
-                        string title = string.IsNullOrWhiteSpace(p.MainWindowTitle) ? "" : $" — {p.MainWindowTitle}";
-                        if (title.Length > 26) title = title.Substring(0, 26) + "...";
-                        string apiLabel = (apiMask & 3) == 3 ? "DX11+9 " : ((apiMask & 2) != 0 ? "DX11 " : ((apiMask & 1) != 0 ? "DX9 " : ((apiMask & 4) != 0 ? "VK " : "")));
-                        string tag = $"[{apiLabel}{(is64 ? "x64" : "x86")}]";
-                        runningList.Add(Tuple.Create(hasDx, $"{tag} {exeName}{title}", p.Id, exeName, is64));
+                        string title = string.IsNullOrWhiteSpace(p.MainWindowTitle) ? exeName : p.MainWindowTitle;
+                        if (title.Length > 34) title = title.Substring(0, 34) + "...";
+                        runningList.Add(Tuple.Create(hasDx, apiMask, exeName, title, p.Id, is64));
                     }
                     catch { }
                     finally { try { p.Dispose(); } catch { } }
@@ -4141,45 +4182,113 @@ namespace MenuUI
                 runningList.Sort((a, b) =>
                 {
                     int cmp = b.Item1.CompareTo(a.Item1);
-                    return cmp != 0 ? cmp : string.Compare(a.Item4, b.Item4, StringComparison.OrdinalIgnoreCase);
+                    return cmp != 0 ? cmp : string.Compare(a.Item3, b.Item3, StringComparison.OrdinalIgnoreCase);
                 });
 
                 if (runningList.Count == 0)
                 {
-                    menu.Items.Add(new MenuItem
+                    GfxProcessListPanel.Children.Add(new TextBlock
                     {
-                        Header = "No running desktop apps detected",
-                        IsEnabled = false,
-                        Foreground = (Brush)TryFindResource("TextMuted") ?? Brushes.Gray
+                        Text = "No running desktop apps detected.",
+                        Foreground = (Brush)TryFindResource("TextMuted") ?? Brushes.Gray,
+                        FontSize = 11,
+                        Margin = new Thickness(6, 8, 6, 8)
                     });
                 }
                 else
                 {
+                    var bc = new BrushConverter();
                     foreach (var entry in runningList)
                     {
-                        int targetPid = entry.Item3;
-                        string targetName = entry.Item4;
-                        bool target64 = entry.Item5;
-                        bool hasDx9 = entry.Item1;
-                        var mi = new MenuItem
+                        bool hasDx = entry.Item1;
+                        int apiMask = entry.Item2;
+                        string exeName = entry.Item3;
+                        string title = entry.Item4;
+                        int pid = entry.Item5;
+                        bool is64 = entry.Item6;
+
+                        string badgeText = (apiMask & 3) == 3 ? "DX11+9" : ((apiMask & 2) != 0 ? "DX11" : ((apiMask & 1) != 0 ? "DX9" : ((apiMask & 4) != 0 ? "VULKAN" : "APP")));
+                        string badgeBg = hasDx ? "#122B24" : ((apiMask & 4) != 0 ? "#2A1F0E" : "#1E1E24");
+                        string badgeFg = hasDx ? "#10B981" : ((apiMask & 4) != 0 ? "#F59E0B" : "#A1A1AA");
+
+                        var rowGrid = new Grid();
+                        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                        rowGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+                        var badge = new Border
                         {
-                            Header = entry.Item2,
-                            Foreground = hasDx9 ? (Brush)new BrushConverter().ConvertFrom("#10B981") : ((Brush)TryFindResource("TextPrimary") ?? Brushes.White),
-                            FontWeight = hasDx9 ? FontWeights.SemiBold : FontWeights.Normal,
-                            Background = Brushes.Transparent
+                            Background = (Brush)bc.ConvertFrom(badgeBg),
+                            CornerRadius = new CornerRadius(4),
+                            Padding = new Thickness(5, 2, 5, 2),
+                            Margin = new Thickness(0, 0, 8, 0),
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Child = new TextBlock
+                            {
+                                Text = badgeText,
+                                Foreground = (Brush)bc.ConvertFrom(badgeFg),
+                                FontFamily = new FontFamily("Consolas"),
+                                FontSize = 9.5,
+                                FontWeight = FontWeights.Bold
+                            }
                         };
-                        mi.Click += (s2, e2) => AttachLiveDx9Process(targetPid, targetName, target64);
-                        menu.Items.Add(mi);
+                        Grid.SetColumn(badge, 0);
+                        rowGrid.Children.Add(badge);
+
+                        var infoStack = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+                        infoStack.Children.Add(new TextBlock
+                        {
+                            Text = exeName,
+                            Foreground = (Brush)TryFindResource("TextPrimary") ?? Brushes.White,
+                            FontSize = 11,
+                            FontWeight = FontWeights.SemiBold,
+                            TextTrimming = TextTrimming.CharacterEllipsis
+                        });
+                        infoStack.Children.Add(new TextBlock
+                        {
+                            Text = title,
+                            Foreground = (Brush)TryFindResource("TextMuted") ?? Brushes.Gray,
+                            FontSize = 9.5,
+                            TextTrimming = TextTrimming.CharacterEllipsis
+                        });
+                        Grid.SetColumn(infoStack, 1);
+                        rowGrid.Children.Add(infoStack);
+
+                        var archTxt = new TextBlock
+                        {
+                            Text = is64 ? "x64" : "x86",
+                            Foreground = (Brush)TryFindResource("TextMuted") ?? Brushes.Gray,
+                            FontFamily = new FontFamily("Consolas"),
+                            FontSize = 9.5,
+                            VerticalAlignment = VerticalAlignment.Center,
+                            Margin = new Thickness(8, 0, 0, 0)
+                        };
+                        Grid.SetColumn(archTxt, 2);
+                        rowGrid.Children.Add(archTxt);
+
+                        var itemBtn = new Button
+                        {
+                            Content = rowGrid,
+                            HorizontalContentAlignment = HorizontalAlignment.Stretch,
+                            Background = Brushes.Transparent,
+                            Padding = new Thickness(8, 6, 8, 6),
+                            Margin = new Thickness(0, 0, 0, 3),
+                            Cursor = Cursors.Hand
+                        };
+                        itemBtn.Click += (s2, e2) =>
+                        {
+                            GfxProcessPopup.IsOpen = false;
+                            AttachLiveDx9Process(pid, exeName, is64);
+                        };
+                        GfxProcessListPanel.Children.Add(itemBtn);
                     }
                 }
 
-                menu.PlacementTarget = BtnDx9Install;
-                menu.Placement = System.Windows.Controls.Primitives.PlacementMode.Bottom;
-                menu.IsOpen = true;
+                GfxProcessPopup.IsOpen = true;
             }
             catch (Exception ex)
             {
-                AddLog($"[DX9 LIVE ERROR] {ex.Message}");
+                AddLog($"[LIVE HOOK ERROR] {ex.Message}");
             }
         }
 
@@ -4203,20 +4312,79 @@ namespace MenuUI
                     {
                         File.Delete(oldProxy);
                         RegSet("LastDx9ProxyPath", "");
-                        AddLog($"[DX9 CLEANUP] Removed legacy proxy file: {oldProxy}");
                     }
                     catch { }
                 }
 
+                attachedGfxPid = 0;
                 deployedDx9ProxyPath = null;
                 isDx9ProxyActive = false;
                 UpdateGfxBridgeStatusText();
-                AddLog("[DX9 LIVE] Detached cleanly. Original DirectX 9 render states restored.");
+                AddLog("[LIVE HOOK] Detached cleanly. Original GPU render states restored.");
             }
             catch (Exception ex)
             {
-                AddLog($"[DX9 LIVE ERROR] {ex.Message}");
+                AddLog($"[LIVE HOOK ERROR] {ex.Message}");
             }
+        }
+
+        private void SetQuickToggleBtnStyle(Button btn, bool active)
+        {
+            if (btn == null) return;
+            var bc = new BrushConverter();
+            btn.Content = active ? "ON" : "OFF";
+            btn.Background = (Brush)bc.ConvertFrom(active ? "#10B981" : "#EF4444");
+            btn.Foreground = active ? (Brush)bc.ConvertFrom("#09090B") : Brushes.White;
+        }
+
+        private void SyncGfxQuickToggleButtons()
+        {
+            SetQuickToggleBtnStyle(BtnGfxWireframe, GetComboIntTag(VkPolygonModeCombo, -1) == 1);
+            SetQuickToggleBtnStyle(BtnGfxSeeThrough, GetComboIntTag(VkDepthTestCombo, 0) == 2);
+            SetQuickToggleBtnStyle(BtnGfxNoDepthWrite, GetComboIntTag(VkDepthWriteCombo, 0) == 2);
+            SetQuickToggleBtnStyle(BtnGfxNoCull, GetComboIntTag(VkCullModeCombo, -1) == 0);
+            SetQuickToggleBtnStyle(BtnGfxDepthBias, ChkVkDepthBias?.IsChecked == true);
+            SetQuickToggleBtnStyle(BtnGfxHideGeo, ChkVkRastDiscard?.IsChecked == true);
+        }
+
+        private void ToggleGfxWireframe_Click(object sender, RoutedEventArgs e)
+        {
+            bool nextOn = GetComboIntTag(VkPolygonModeCombo, -1) != 1;
+            VkPolygonModeCombo.SelectedIndex = nextOn ? 2 : 0;
+            SyncGfxQuickToggleButtons();
+        }
+
+        private void ToggleGfxSeeThrough_Click(object sender, RoutedEventArgs e)
+        {
+            bool nextOn = GetComboIntTag(VkDepthTestCombo, 0) != 2;
+            VkDepthTestCombo.SelectedIndex = nextOn ? 2 : 0;
+            SyncGfxQuickToggleButtons();
+        }
+
+        private void ToggleGfxNoDepthWrite_Click(object sender, RoutedEventArgs e)
+        {
+            bool nextOn = GetComboIntTag(VkDepthWriteCombo, 0) != 2;
+            VkDepthWriteCombo.SelectedIndex = nextOn ? 2 : 0;
+            SyncGfxQuickToggleButtons();
+        }
+
+        private void ToggleGfxNoCull_Click(object sender, RoutedEventArgs e)
+        {
+            bool nextOn = GetComboIntTag(VkCullModeCombo, -1) != 0;
+            VkCullModeCombo.SelectedIndex = nextOn ? 1 : 0;
+            SyncGfxQuickToggleButtons();
+        }
+
+        private void ToggleGfxDepthBias_Click(object sender, RoutedEventArgs e)
+        {
+            ChkVkDepthBias.IsChecked = !(ChkVkDepthBias.IsChecked == true);
+            SyncGfxQuickToggleButtons();
+        }
+
+        private void ToggleGfxHideGeo_Click(object sender, RoutedEventArgs e)
+        {
+            ChkVkRastDiscard.IsChecked = !(ChkVkRastDiscard.IsChecked == true);
+            SyncGfxQuickToggleButtons();
         }
 
         private bool RegisterVulkanLayer()
@@ -4294,6 +4462,7 @@ namespace MenuUI
                         {
                             acc.Write(0, ref empty);
                         }
+                        if (forceCloseMmf && isDx9ProxyActive) Thread.Sleep(180);
                     }
                     catch { }
                     try { vulkanConfigMmf.Dispose(); } catch { }
@@ -4328,12 +4497,14 @@ namespace MenuUI
         private void VulkanConfig_Changed(object sender, RoutedEventArgs e)
         {
             if (suppressVisualEvents || !IsLoaded) return;
+            SyncGfxQuickToggleButtons();
             UpdateVulkanSharedConfig();
         }
 
         private void VulkanCombo_Changed(object sender, SelectionChangedEventArgs e)
         {
             if (suppressVisualEvents || !IsLoaded) return;
+            SyncGfxQuickToggleButtons();
             UpdateVulkanSharedConfig();
         }
 
