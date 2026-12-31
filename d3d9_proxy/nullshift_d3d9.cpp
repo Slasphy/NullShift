@@ -2,6 +2,7 @@
 #include <windows.h>
 #include <d3d9.h>
 #include <d3d11.h>
+#include <d3d12.h>
 #include <atomic>
 #include <cstdint>
 #include <cstring>
@@ -63,6 +64,31 @@ typedef void (STDMETHODCALLTYPE* PFN_D3D11RSSetState)(ID3D11DeviceContext*, ID3D
 typedef void (STDMETHODCALLTYPE* PFN_D3D11OMSetDepthStencilState)(ID3D11DeviceContext*, ID3D11DepthStencilState*, UINT);
 typedef void (STDMETHODCALLTYPE* PFN_D3D11OMSetBlendState)(ID3D11DeviceContext*, ID3D11BlendState*, const FLOAT[4], UINT);
 
+typedef uint32_t GLenum;
+typedef int32_t GLint;
+typedef int32_t GLsizei;
+typedef uint32_t GLuint;
+typedef uint8_t GLboolean;
+typedef float GLfloat;
+typedef BOOL (WINAPI* PFN_wglSwapBuffers)(HDC);
+typedef PROC (WINAPI* PFN_wglGetProcAddress)(LPCSTR);
+typedef void (WINAPI* PFN_glPolygonMode)(GLenum, GLenum);
+typedef void (WINAPI* PFN_glEnable)(GLenum);
+typedef void (WINAPI* PFN_glDisable)(GLenum);
+typedef void (WINAPI* PFN_glDepthMask)(GLboolean);
+typedef void (WINAPI* PFN_glColorMask)(GLboolean, GLboolean, GLboolean, GLboolean);
+typedef void (WINAPI* PFN_glPolygonOffset)(GLfloat, GLfloat);
+typedef void (WINAPI* PFN_glDrawElements)(GLenum, GLsizei, GLenum, const void*);
+typedef void (WINAPI* PFN_glDrawArrays)(GLenum, GLint, GLsizei);
+typedef void (WINAPI* PFN_glDrawRangeElements)(GLenum, GLuint, GLuint, GLsizei, GLenum, const void*);
+typedef void (WINAPI* PFN_glDrawElementsBaseVertex)(GLenum, GLsizei, GLenum, const void*, GLint);
+typedef void (WINAPI* PFN_glDrawElementsInstanced)(GLenum, GLsizei, GLenum, const void*, GLsizei);
+typedef void (WINAPI* PFN_glDrawArraysInstanced)(GLenum, GLint, GLsizei, GLsizei);
+
+typedef HRESULT (WINAPI* PFN_D3D12CreateDevice)(IUnknown*, D3D_FEATURE_LEVEL, REFIID, void**);
+typedef void (STDMETHODCALLTYPE* PFN_D3D12DrawInstanced)(ID3D12GraphicsCommandList*, UINT, UINT, UINT, UINT);
+typedef void (STDMETHODCALLTYPE* PFN_D3D12DrawIndexedInstanced)(ID3D12GraphicsCommandList*, UINT, UINT, UINT, INT, UINT);
+
 struct InlineHookRecord {
     uint8_t* target;
     uint8_t origBytes[16];
@@ -89,6 +115,25 @@ static PFN_D3D11DrawInstancedIndirect g_origD11DrawInstancedIndirect = nullptr;
 static PFN_D3D11RSSetState g_origD11RSSetState = nullptr;
 static PFN_D3D11OMSetDepthStencilState g_origD11OMSetDepthStencilState = nullptr;
 static PFN_D3D11OMSetBlendState g_origD11OMSetBlendState = nullptr;
+
+static PFN_wglSwapBuffers g_origWglSwapBuffers = nullptr;
+static PFN_wglGetProcAddress g_pWglGetProcAddress = nullptr;
+static PFN_glPolygonMode g_pGlPolygonMode = nullptr;
+static PFN_glEnable g_pGlEnable = nullptr;
+static PFN_glDisable g_pGlDisable = nullptr;
+static PFN_glDepthMask g_pGlDepthMask = nullptr;
+static PFN_glColorMask g_pGlColorMask = nullptr;
+static PFN_glPolygonOffset g_pGlPolygonOffset = nullptr;
+static PFN_glDrawElements g_origGlDrawElements = nullptr;
+static PFN_glDrawArrays g_origGlDrawArrays = nullptr;
+static PFN_glDrawRangeElements g_origGlDrawRangeElements = nullptr;
+static PFN_glDrawElementsBaseVertex g_origGlDrawElementsBaseVertex = nullptr;
+static PFN_glDrawElementsInstanced g_origGlDrawElementsInstanced = nullptr;
+static PFN_glDrawArraysInstanced g_origGlDrawArraysInstanced = nullptr;
+static std::atomic<bool> g_glExtResolved{ false };
+
+static PFN_D3D12DrawInstanced g_origD12DrawInstanced = nullptr;
+static PFN_D3D12DrawIndexedInstanced g_origD12DrawIndexedInstanced = nullptr;
 
 static std::atomic<ID3D11Device*> g_gameD11Device{ nullptr };
 static std::atomic<ID3D11RasterizerState*> g_overrideRS{ nullptr };
@@ -132,8 +177,12 @@ static size_t DecodeSingleInstructionLen(const uint8_t* p) {
         uint8_t modrm = p[i++];
         uint8_t mod = (modrm >> 6) & 3;
         uint8_t rm = modrm & 7;
-        if (mod != 3 && rm == 4) i++;
-        if (mod == 0 && rm == 5) i += 4;
+        bool sibDisp32 = false;
+        if (mod != 3 && rm == 4) {
+            uint8_t sib = p[i++];
+            if (mod == 0 && (sib & 7) == 5) sibDisp32 = true;
+        }
+        if ((mod == 0 && rm == 5) || sibDisp32) i += 4;
         else if (mod == 1) i += 1;
         else if (mod == 2) i += 4;
         if (hasImm8) i += 1;
@@ -698,6 +747,168 @@ static bool AttachToLoadedD3D11() {
     return hookedAny;
 }
 
+static void ApplyOpenGLOverrides(GLsizei count) {
+    if (!g_cfgValid) return;
+    NullShiftGfxSharedConfig c = g_cfg;
+    if (g_pGlPolygonMode) {
+        if ((c.polygonMode == 1 || c.polygonMode == 2) && count > 6) {
+            g_pGlPolygonMode(0x0408u, c.polygonMode == 1 ? 0x1B01u : 0x1B00u);
+        } else if (c.polygonMode >= 0) {
+            g_pGlPolygonMode(0x0408u, 0x1B02u);
+        }
+    }
+    if (g_pGlDisable && g_pGlEnable) {
+        if (c.depthTestMode == 2) g_pGlDisable(0x0B71u);
+        else if (c.depthTestMode == 1) g_pGlEnable(0x0B71u);
+        if (c.cullMode == 0) g_pGlDisable(0x0B44u);
+        else if (c.cullMode > 0) g_pGlEnable(0x0B44u);
+        if (c.depthBiasEnable && g_pGlPolygonOffset) {
+            g_pGlEnable(0x8037u);
+            g_pGlPolygonOffset(-1.5f, -1.5f);
+        }
+    }
+    if (g_pGlDepthMask) {
+        if (c.depthWriteMode == 2) g_pGlDepthMask(0);
+        else if (c.depthWriteMode == 1) g_pGlDepthMask(1);
+    }
+    if (g_pGlColorMask && c.colorWriteMask != 0x0Fu) {
+        g_pGlColorMask((c.colorWriteMask & 1u) ? 1 : 0, (c.colorWriteMask & 2u) ? 1 : 0, (c.colorWriteMask & 4u) ? 1 : 0, 1);
+    }
+}
+
+static void RestoreOpenGLAfterDraw(GLsizei count) {
+    if (!g_cfgValid) return;
+    NullShiftGfxSharedConfig c = g_cfg;
+    if (g_pGlPolygonMode && (c.polygonMode == 1 || c.polygonMode == 2) && count > 6) {
+        g_pGlPolygonMode(0x0408u, 0x1B02u);
+    }
+}
+
+static void WINAPI HookGlDrawElements(GLenum mode, GLsizei count, GLenum type, const void* indices) {
+    InterlockedIncrement(&g_drawCounter);
+    if (g_cfgValid && g_cfg.rasterizerDiscard) return;
+    ApplyOpenGLOverrides(count);
+    g_origGlDrawElements(mode, count, type, indices);
+    RestoreOpenGLAfterDraw(count);
+}
+
+static void WINAPI HookGlDrawArrays(GLenum mode, GLint first, GLsizei count) {
+    InterlockedIncrement(&g_drawCounter);
+    if (g_cfgValid && g_cfg.rasterizerDiscard) return;
+    ApplyOpenGLOverrides(count);
+    g_origGlDrawArrays(mode, first, count);
+    RestoreOpenGLAfterDraw(count);
+}
+
+static void WINAPI HookGlDrawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const void* indices) {
+    InterlockedIncrement(&g_drawCounter);
+    if (g_cfgValid && g_cfg.rasterizerDiscard) return;
+    ApplyOpenGLOverrides(count);
+    g_origGlDrawRangeElements(mode, start, end, count, type, indices);
+    RestoreOpenGLAfterDraw(count);
+}
+
+static void WINAPI HookGlDrawElementsBaseVertex(GLenum mode, GLsizei count, GLenum type, const void* indices, GLint basevertex) {
+    InterlockedIncrement(&g_drawCounter);
+    if (g_cfgValid && g_cfg.rasterizerDiscard) return;
+    ApplyOpenGLOverrides(count);
+    g_origGlDrawElementsBaseVertex(mode, count, type, indices, basevertex);
+    RestoreOpenGLAfterDraw(count);
+}
+
+static void WINAPI HookGlDrawElementsInstanced(GLenum mode, GLsizei count, GLenum type, const void* indices, GLsizei primcount) {
+    InterlockedIncrement(&g_drawCounter);
+    if (g_cfgValid && g_cfg.rasterizerDiscard) return;
+    ApplyOpenGLOverrides(count);
+    g_origGlDrawElementsInstanced(mode, count, type, indices, primcount);
+    RestoreOpenGLAfterDraw(count);
+}
+
+static void WINAPI HookGlDrawArraysInstanced(GLenum mode, GLint first, GLsizei count, GLsizei primcount) {
+    InterlockedIncrement(&g_drawCounter);
+    if (g_cfgValid && g_cfg.rasterizerDiscard) return;
+    ApplyOpenGLOverrides(count);
+    g_origGlDrawArraysInstanced(mode, first, count, primcount);
+    RestoreOpenGLAfterDraw(count);
+}
+
+static BOOL WINAPI HookWglSwapBuffers(HDC hdc) {
+    if (!g_glExtResolved.exchange(true, std::memory_order_acq_rel) && g_pWglGetProcAddress) {
+        std::lock_guard<std::mutex> lock(g_hookMutex);
+        void* p1 = (void*)g_pWglGetProcAddress("glDrawRangeElements");
+        void* p2 = (void*)g_pWglGetProcAddress("glDrawElementsBaseVertex");
+        void* p3 = (void*)g_pWglGetProcAddress("glDrawElementsInstanced");
+        void* p4 = (void*)g_pWglGetProcAddress("glDrawArraysInstanced");
+        if (p1) InstallInlineHook(p1, (void*)HookGlDrawRangeElements, (void**)&g_origGlDrawRangeElements);
+        if (p2) InstallInlineHook(p2, (void*)HookGlDrawElementsBaseVertex, (void**)&g_origGlDrawElementsBaseVertex);
+        if (p3) InstallInlineHook(p3, (void*)HookGlDrawElementsInstanced, (void**)&g_origGlDrawElementsInstanced);
+        if (p4) InstallInlineHook(p4, (void*)HookGlDrawArraysInstanced, (void**)&g_origGlDrawArraysInstanced);
+    }
+    return g_origWglSwapBuffers(hdc);
+}
+
+static bool AttachToLoadedOpenGL() {
+    HMODULE hGl = GetModuleHandleW(L"opengl32.dll");
+    if (!hGl) return false;
+
+    g_pWglGetProcAddress = (PFN_wglGetProcAddress)GetProcAddress(hGl, "wglGetProcAddress");
+    g_pGlPolygonMode = (PFN_glPolygonMode)GetProcAddress(hGl, "glPolygonMode");
+    g_pGlEnable = (PFN_glEnable)GetProcAddress(hGl, "glEnable");
+    g_pGlDisable = (PFN_glDisable)GetProcAddress(hGl, "glDisable");
+    g_pGlDepthMask = (PFN_glDepthMask)GetProcAddress(hGl, "glDepthMask");
+    g_pGlColorMask = (PFN_glColorMask)GetProcAddress(hGl, "glColorMask");
+    g_pGlPolygonOffset = (PFN_glPolygonOffset)GetProcAddress(hGl, "glPolygonOffset");
+
+    void* pDrawElem = (void*)GetProcAddress(hGl, "glDrawElements");
+    void* pDrawArr = (void*)GetProcAddress(hGl, "glDrawArrays");
+    void* pSwap = (void*)GetProcAddress(hGl, "wglSwapBuffers");
+
+    std::lock_guard<std::mutex> lock(g_hookMutex);
+    bool ok = false;
+    if (pDrawElem && InstallInlineHook(pDrawElem, (void*)HookGlDrawElements, (void**)&g_origGlDrawElements)) ok = true;
+    if (pDrawArr && InstallInlineHook(pDrawArr, (void*)HookGlDrawArrays, (void**)&g_origGlDrawArrays)) ok = true;
+    if (pSwap && InstallInlineHook(pSwap, (void*)HookWglSwapBuffers, (void**)&g_origWglSwapBuffers)) ok = true;
+    return ok;
+}
+
+static void STDMETHODCALLTYPE HookD12DrawInstanced(ID3D12GraphicsCommandList* cmd, UINT vPerInst, UINT instCount, UINT startV, UINT startInst) {
+    InterlockedIncrement(&g_drawCounter);
+    if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
+    g_origD12DrawInstanced(cmd, vPerInst, instCount, startV, startInst);
+}
+
+static void STDMETHODCALLTYPE HookD12DrawIndexedInstanced(ID3D12GraphicsCommandList* cmd, UINT iPerInst, UINT instCount, UINT startI, INT baseV, UINT startInst) {
+    InterlockedIncrement(&g_drawCounter);
+    if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
+    g_origD12DrawIndexedInstanced(cmd, iPerInst, instCount, startI, baseV, startInst);
+}
+
+static bool AttachToLoadedD3D12() {
+    HMODULE hD12 = GetModuleHandleW(L"d3d12.dll");
+    if (!hD12) return false;
+    auto pCreate12 = (PFN_D3D12CreateDevice)GetProcAddress(hD12, "D3D12CreateDevice");
+    if (!pCreate12) return false;
+
+    ID3D12Device* dev = nullptr;
+    if (FAILED(pCreate12(nullptr, D3D_FEATURE_LEVEL_11_0, __uuidof(ID3D12Device), (void**)&dev)) || !dev) return false;
+
+    ID3D12CommandAllocator* alloc = nullptr;
+    ID3D12GraphicsCommandList* cmdList = nullptr;
+    bool ok = false;
+    if (SUCCEEDED(dev->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, __uuidof(ID3D12CommandAllocator), (void**)&alloc)) && alloc) {
+        if (SUCCEEDED(dev->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, alloc, nullptr, __uuidof(ID3D12GraphicsCommandList), (void**)&cmdList)) && cmdList) {
+            std::lock_guard<std::mutex> lock(g_hookMutex);
+            void** vt = *(void***)cmdList;
+            if (InstallInlineHook(vt[12], (void*)HookD12DrawInstanced, (void**)&g_origD12DrawInstanced)) ok = true;
+            if (InstallInlineHook(vt[13], (void*)HookD12DrawIndexedInstanced, (void**)&g_origD12DrawIndexedInstanced)) ok = true;
+            cmdList->Release();
+        }
+        alloc->Release();
+    }
+    dev->Release();
+    return ok;
+}
+
 static void CleanupRetiredD3D11Objects() {
     ID3D11RasterizerState* rs = g_overrideRS.exchange(nullptr, std::memory_order_acq_rel);
     if (rs) rs->Release();
@@ -733,13 +944,30 @@ static DWORD WINAPI LiveHookThread(LPVOID) {
     InterlockedExchange(&g_apiFlags, flags);
     SyncSharedMemory();
 
-    if (flags == 0) {
-        FreeLibraryAndExitThread(g_selfModule, 0);
-        return 0;
-    }
+    int ticks = 0;
+    bool triedOpenGL = false;
+    bool triedD3D12 = false;
 
     while (!g_shuttingDown) {
         Sleep(80);
+        ticks++;
+        if (!triedOpenGL && ticks >= 15 && InterlockedCompareExchange(&g_drawCounter, 0, 0) == 0) {
+            triedOpenGL = true;
+            if (AttachToLoadedOpenGL()) {
+                flags |= 4;
+                InterlockedExchange(&g_apiFlags, flags);
+            }
+        }
+        if (!triedD3D12 && ticks >= 30 && InterlockedCompareExchange(&g_drawCounter, 0, 0) == 0) {
+            triedD3D12 = true;
+            if (AttachToLoadedD3D12()) {
+                flags |= 8;
+                InterlockedExchange(&g_apiFlags, flags);
+            }
+        }
+        if (triedOpenGL && triedD3D12 && flags == 0) {
+            break;
+        }
         SyncSharedMemory();
     }
 

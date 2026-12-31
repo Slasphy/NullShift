@@ -3911,7 +3911,12 @@ namespace MenuUI
                 using (var acc = vulkanConfigMmf.CreateViewAccessor(0, Marshal.SizeOf(typeof(NullShiftVulkanSharedConfig))))
                 {
                     acc.Read(0, out NullShiftVulkanSharedConfig live);
-                    string api = (live.liveApiFlags == 3u) ? "DX11+DX9" : (live.liveApiFlags == 2u ? "DX11" : (live.liveApiFlags == 1u ? "DX9" : "NO DX9/11"));
+                    var apis = new List<string>();
+                    if ((live.liveApiFlags & 2u) != 0) apis.Add("DX11");
+                    if ((live.liveApiFlags & 1u) != 0) apis.Add("DX9");
+                    if ((live.liveApiFlags & 4u) != 0) apis.Add("OpenGL");
+                    if ((live.liveApiFlags & 8u) != 0) apis.Add("DX12");
+                    string api = apis.Count > 0 ? string.Join("+", apis) : "SCANNING";
                     string vk = isVulkanLayerEnabled ? "Vulkan: ON" : "Vulkan: OFF";
                     TxtVulkanLayerStatus.Text = $"{vk}  |  {api} LIVE ({deployedDx9ProxyPath}) — {live.liveDrawCalls} draws";
                 }
@@ -4027,6 +4032,8 @@ namespace MenuUI
                         if (string.Equals(mod, "d3d9.dll", StringComparison.OrdinalIgnoreCase)) mask |= 1;
                         else if (string.Equals(mod, "d3d11.dll", StringComparison.OrdinalIgnoreCase)) mask |= 2;
                         else if (string.Equals(mod, "vulkan-1.dll", StringComparison.OrdinalIgnoreCase)) mask |= 4;
+                        else if (string.Equals(mod, "opengl32.dll", StringComparison.OrdinalIgnoreCase)) mask |= 8;
+                        else if (string.Equals(mod, "d3d12.dll", StringComparison.OrdinalIgnoreCase)) mask |= 16;
                     }
                 }
             }
@@ -4093,7 +4100,7 @@ namespace MenuUI
                 Directory.CreateDirectory(liveDir);
 
                 string dllRes = is64 ? "MenuUI.Resources.nullshift_d3d9_x64.dll" : "MenuUI.Resources.nullshift_d3d9_x86.dll";
-                string dllPath = Path.Combine(liveDir, is64 ? "nullshift_gfx_v161_x64.dll" : "nullshift_gfx_v161_x86.dll");
+                string dllPath = Path.Combine(liveDir, is64 ? "nullshift_gfx_v180_x64.dll" : "nullshift_gfx_v180_x86.dll");
                 if (!ExtractEmbeddedTo(dllRes, dllPath))
                 {
                     AddLog($"[DX9 LIVE ERROR] Embedded resource {dllRes} missing.");
@@ -4169,7 +4176,7 @@ namespace MenuUI
 
                         bool is64 = IsExe64Bit(exePath);
                         int apiMask = DetectProcessGfxApiMask(p.Id);
-                        bool hasDx = (apiMask & 3) != 0;
+                        bool hasDx = (apiMask & 27) != 0;
                         string exeName = Path.GetFileName(exePath);
                         string title = string.IsNullOrWhiteSpace(p.MainWindowTitle) ? exeName : p.MainWindowTitle;
                         if (title.Length > 34) title = title.Substring(0, 34) + "...";
@@ -4207,7 +4214,7 @@ namespace MenuUI
                         int pid = entry.Item5;
                         bool is64 = entry.Item6;
 
-                        string badgeText = (apiMask & 3) == 3 ? "DX11+9" : ((apiMask & 2) != 0 ? "DX11" : ((apiMask & 1) != 0 ? "DX9" : ((apiMask & 4) != 0 ? "VULKAN" : "APP")));
+                        string badgeText = ((apiMask & 8) != 0) ? "OPENGL" : (((apiMask & 16) != 0) ? "DX12" : (((apiMask & 3) == 3) ? "DX11+9" : (((apiMask & 2) != 0) ? "DX11" : (((apiMask & 1) != 0) ? "DX9" : (((apiMask & 4) != 0) ? "VULKAN" : "APP")))));
                         string badgeBg = hasDx ? "#122B24" : ((apiMask & 4) != 0 ? "#2A1F0E" : "#1E1E24");
                         string badgeFg = hasDx ? "#10B981" : ((apiMask & 4) != 0 ? "#F59E0B" : "#A1A1AA");
 
