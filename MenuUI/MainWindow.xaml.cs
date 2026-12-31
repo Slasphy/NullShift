@@ -225,6 +225,8 @@ namespace MenuUI
 
         private const string RegistryKeyPath = @"Software\NullShift";
         private string currentTheme = "Dark";
+        private bool isAlwaysOnTop = false;
+        private string lagSfxDir = null;
         private Button activeTabButton = null;
         private DispatcherTimer liveValueTimer;
         private bool isReadingLive = false;
@@ -314,6 +316,7 @@ namespace MenuUI
             };
 
             LoadSavedTheme();
+            LoadSavedUiPrefs();
             InitChildProcessJob();
             AddMemoryCard("Health", "0x0", "INT", "100");
             LoadConfigsList();
@@ -536,12 +539,20 @@ namespace MenuUI
         {
             try
             {
-                string tempDir = Path.GetTempPath();
-                lagStartSoundPath = Path.Combine(tempDir, "nullshift_lag_start.wav");
-                lagStopSoundPath = Path.Combine(tempDir, "nullshift_lag_stop.wav");
+                lagSfxDir = Path.Combine(Path.GetTempPath(), "NullShiftSFX_v2");
+                Directory.CreateDirectory(lagSfxDir);
 
-                WriteStreamToFileSafe(Properties.Resources.lag_start, lagStartSoundPath);
-                WriteStreamToFileSafe(Properties.Resources.lag_stop, lagStopSoundPath);
+                string[] presets = { "CHRONO", "DIGITAL", "SLOWMO", "EMP", "CRYSTAL", "VOID", "MECH", "QUANTUM" };
+                foreach (string p in presets)
+                {
+                    string startPath = Path.Combine(lagSfxDir, $"{p}_start.wav");
+                    string stopPath = Path.Combine(lagSfxDir, $"{p}_stop.wav");
+                    if (!File.Exists(startPath)) GenerateLagSfxWav(startPath, p, true);
+                    if (!File.Exists(stopPath)) GenerateLagSfxWav(stopPath, p, false);
+                }
+
+                lagStartSoundPath = Path.Combine(lagSfxDir, "CHRONO_start.wav");
+                lagStopSoundPath = Path.Combine(lagSfxDir, "CHRONO_stop.wav");
 
                 inSoundPlayer = new System.Media.SoundPlayer(Properties.Resources.in_sound);
                 inSoundPlayer.LoadAsync();
@@ -549,6 +560,148 @@ namespace MenuUI
                 outSoundPlayer.LoadAsync();
             }
             catch { }
+        }
+
+        private static void GenerateLagSfxWav(string path, string preset, bool isStart)
+        {
+            const int sampleRate = 44100;
+            double duration = (preset == "CHRONO" || preset == "VOID") ? 0.65 : (preset == "SLOWMO" ? 0.58 : 0.45);
+            int totalSamples = (int)(sampleRate * duration);
+            short[] pcm = new short[totalSamples];
+            double phase1 = 0.0, phase2 = 0.0, phase3 = 0.0;
+            uint rng = (uint)(preset.GetHashCode() ^ (isStart ? 0x5A17 : 0x3C91));
+
+            for (int i = 0; i < totalSamples; i++)
+            {
+                double t = (double)i / sampleRate;
+                double u = (double)i / totalSamples;
+                double env = Math.Min(1.0, t / 0.012) * Math.Pow(1.0 - u, 1.35);
+                double sample = 0.0;
+
+                rng ^= rng << 13; rng ^= rng >> 17; rng ^= rng << 5;
+                double noise = ((rng & 0xFFFF) / 32768.0) - 1.0;
+
+                switch (preset)
+                {
+                    case "CHRONO":
+                        {
+                            double f1 = isStart ? 360.0 * Math.Pow(0.11, u) : 45.0 * Math.Pow(9.5, u);
+                            double f2 = isStart ? 110.0 * Math.Pow(0.32, u) : 38.0 * Math.Pow(4.2, u);
+                            phase1 += 2.0 * Math.PI * f1 / sampleRate;
+                            phase2 += 2.0 * Math.PI * f2 / sampleRate;
+                            double sub = Math.Sin(phase2) * 0.68;
+                            double warp = Math.Sin(phase1 + Math.Sin(phase2 * 2.0) * 1.4) * 0.45;
+                            double tick = (isStart && u < 0.14) ? Math.Sin(2.0 * Math.PI * 1900.0 * t) * Math.Exp(-t * 45.0) * 0.55 :
+                                          (!isStart && u > 0.72) ? Math.Sin(2.0 * Math.PI * 1320.0 * t) * Math.Exp(-(u - 0.72) * 14.0) * 0.5 : 0.0;
+                            sample = (sub + warp + tick) * env;
+                            break;
+                        }
+                    case "DIGITAL":
+                        {
+                            double[] notes = isStart ? new[] { 1046.5, 784.0, 523.25, 349.23, 196.0 } : new[] { 220.0, 392.0, 587.33, 880.0, 1318.5 };
+                            int idx = Math.Min(notes.Length - 1, (int)(u * notes.Length));
+                            double freq = notes[idx];
+                            phase1 += 2.0 * Math.PI * freq / sampleRate;
+                            phase2 += 2.0 * Math.PI * (freq * 0.5) / sampleRate;
+                            double sq = (Math.Sin(phase1) >= 0 ? 1.0 : -1.0) * 0.42;
+                            double tri = (2.0 / Math.PI) * Math.Asin(Math.Sin(phase2)) * 0.38;
+                            double crush = Math.Round((sq + tri) * 5.0) / 5.0;
+                            sample = (crush + noise * 0.08 * (1.0 - u)) * env;
+                            break;
+                        }
+                    case "SLOWMO":
+                        {
+                            double f1 = isStart ? 520.0 * Math.Pow(0.14, u * u) : 75.0 * Math.Pow(7.2, Math.Sqrt(u));
+                            double f2 = f1 * 1.498;
+                            phase1 += 2.0 * Math.PI * f1 / sampleRate;
+                            phase2 += 2.0 * Math.PI * f2 / sampleRate;
+                            double saw = 2.0 * ((phase1 / (2.0 * Math.PI)) % 1.0) - 1.0;
+                            double sine = Math.Sin(phase2);
+                            sample = (saw * 0.35 + sine * 0.55) * env;
+                            break;
+                        }
+                    case "EMP":
+                        {
+                            double f1 = isStart ? 980.0 * Math.Exp(-u * 3.8) + 38.0 : 42.0 + 820.0 * (u * u);
+                            phase1 += 2.0 * Math.PI * f1 / sampleRate;
+                            phase2 += 2.0 * Math.PI * 52.0 / sampleRate;
+                            double zap = Math.Tanh(Math.Sin(phase1) * 2.8) * 0.55;
+                            double hum = Math.Sin(phase2) * 0.45 * (isStart ? (1.0 - u) : u);
+                            double burst = (isStart && u < 0.18) ? noise * Math.Exp(-u * 22.0) * 0.7 : (!isStart && u > 0.78 ? noise * 0.25 : 0.0);
+                            sample = (zap + hum + burst) * env;
+                            break;
+                        }
+                    case "CRYSTAL":
+                        {
+                            double baseF = isStart ? 1760.0 * (1.0 - 0.55 * u) : 660.0 * (1.0 + 1.45 * u);
+                            phase1 += 2.0 * Math.PI * baseF / sampleRate;
+                            phase2 += 2.0 * Math.PI * (baseF * 1.25) / sampleRate;
+                            phase3 += 2.0 * Math.PI * (baseF * 1.5) / sampleRate;
+                            double shimmer = (Math.Sin(phase1) * 0.42 + Math.Sin(phase2) * 0.33 + Math.Sin(phase3) * 0.28);
+                            double sparkle = Math.Sin(2.0 * Math.PI * 24.0 * t) * 0.25 + 0.75;
+                            sample = shimmer * sparkle * env;
+                            break;
+                        }
+                    case "VOID":
+                        {
+                            double f1 = isStart ? 185.0 * Math.Pow(0.22, u) : 44.0 * Math.Pow(4.8, u);
+                            double modF = isStart ? 18.0 * (1.0 - 0.7 * u) : 6.0 + 22.0 * u;
+                            phase1 += 2.0 * Math.PI * f1 / sampleRate;
+                            phase2 += 2.0 * Math.PI * modF / sampleRate;
+                            phase3 += 2.0 * Math.PI * (f1 * 2.01) / sampleRate;
+                            double fm = Math.Sin(phase1 + Math.Sin(phase2) * 2.4) * 0.62 + Math.Sin(phase3) * 0.28;
+                            sample = Math.Tanh(fm * 1.4) * env;
+                            break;
+                        }
+                    case "MECH":
+                        {
+                            int clicks = 6;
+                            double cell = (u * clicks) % 1.0;
+                            double clickEnv = Math.Exp(-cell * 18.0);
+                            double f = isStart ? 620.0 - 380.0 * u : 240.0 + 520.0 * u;
+                            phase1 += 2.0 * Math.PI * f / sampleRate;
+                            double metallic = (Math.Sin(phase1) + 0.5 * Math.Sin(phase1 * 2.76)) * clickEnv * 0.65;
+                            double thud = Math.Sin(2.0 * Math.PI * (isStart ? 90.0 : 140.0) * t) * Math.Exp(-t * 14.0) * 0.45;
+                            sample = (metallic + thud + noise * clickEnv * 0.22) * Math.Min(1.0, (1.0 - u) * 2.2);
+                            break;
+                        }
+                    case "QUANTUM":
+                    default:
+                        {
+                            double f1 = isStart ? 740.0 * Math.Pow(0.25, u) : 185.0 * Math.Pow(4.5, u);
+                            double f2 = isStart ? 370.0 * Math.Pow(2.0, u * 0.4) : 740.0 * Math.Pow(0.6, u * 0.4);
+                            phase1 += 2.0 * Math.PI * f1 / sampleRate;
+                            phase2 += 2.0 * Math.PI * f2 / sampleRate;
+                            double ring = Math.Sin(phase1) * Math.Cos(phase2) * 0.65 + Math.Sin(phase1 * 0.5) * 0.35;
+                            sample = ring * env;
+                            break;
+                        }
+                }
+
+                if (sample > 1.0) sample = 1.0;
+                if (sample < -1.0) sample = -1.0;
+                pcm[i] = (short)(sample * 29000.0);
+            }
+
+            using (var fs = new FileStream(path, FileMode.Create, FileAccess.Write, FileShare.Read))
+            using (var bw = new BinaryWriter(fs))
+            {
+                int dataBytes = totalSamples * 2;
+                bw.Write(System.Text.Encoding.ASCII.GetBytes("RIFF"));
+                bw.Write(36 + dataBytes);
+                bw.Write(System.Text.Encoding.ASCII.GetBytes("WAVE"));
+                bw.Write(System.Text.Encoding.ASCII.GetBytes("fmt "));
+                bw.Write(16);
+                bw.Write((short)1);
+                bw.Write((short)1);
+                bw.Write(sampleRate);
+                bw.Write(sampleRate * 2);
+                bw.Write((short)2);
+                bw.Write((short)16);
+                bw.Write(System.Text.Encoding.ASCII.GetBytes("data"));
+                bw.Write(dataBytes);
+                for (int i = 0; i < totalSamples; i++) bw.Write(pcm[i]);
+            }
         }
 
         private static void WriteStreamToFileSafe(Stream source, string destPath)
@@ -864,6 +1017,56 @@ namespace MenuUI
             finally
             {
                 try { proc.Dispose(); } catch { }
+            }
+        }
+
+        private void LoadSavedUiPrefs()
+        {
+            try
+            {
+                isAlwaysOnTop = RegGet("AlwaysOnTop", "0") == "1";
+                this.Topmost = isAlwaysOnTop;
+                UpdateAlwaysOnTopButton();
+
+                string savedSfx = RegGet("LagSfxPreset", "CHRONO");
+                if (SoundEffectCombo != null)
+                {
+                    foreach (ComboBoxItem item in SoundEffectCombo.Items)
+                    {
+                        if (item.Tag != null && item.Tag.ToString() == savedSfx)
+                        {
+                            SoundEffectCombo.SelectedItem = item;
+                            break;
+                        }
+                    }
+                }
+            }
+            catch { }
+        }
+
+        private void AlwaysOnTop_Click(object sender, RoutedEventArgs e)
+        {
+            isAlwaysOnTop = !isAlwaysOnTop;
+            this.Topmost = isAlwaysOnTop;
+            RegSet("AlwaysOnTop", isAlwaysOnTop ? "1" : "0");
+            UpdateAlwaysOnTopButton();
+            AddLog($"[UI] Always on Top: {(isAlwaysOnTop ? "ON" : "OFF")}");
+        }
+
+        private void UpdateAlwaysOnTopButton()
+        {
+            if (BtnAlwaysOnTop == null) return;
+            if (isAlwaysOnTop)
+            {
+                BtnAlwaysOnTop.SetResourceReference(Button.BackgroundProperty, "AccentPrimary");
+                BtnAlwaysOnTop.Foreground = (Brush)new BrushConverter().ConvertFrom("#09090B");
+                BtnAlwaysOnTop.ToolTip = "Always on Top: ON";
+            }
+            else
+            {
+                BtnAlwaysOnTop.SetResourceReference(Button.BackgroundProperty, "BgControl");
+                BtnAlwaysOnTop.SetResourceReference(Button.ForegroundProperty, "TextSecondary");
+                BtnAlwaysOnTop.ToolTip = "Always on Top: OFF";
             }
         }
 
@@ -1796,14 +1999,51 @@ namespace MenuUI
             }
         }
 
+        private string GetSelectedLagSfxTag()
+        {
+            if (SoundEffectCombo?.SelectedItem is ComboBoxItem item && item.Tag != null)
+            {
+                return item.Tag.ToString();
+            }
+            return "CHRONO";
+        }
+
+        private void SoundEffectCombo_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!IsLoaded) return;
+            RegSet("LagSfxPreset", GetSelectedLagSfxTag());
+        }
+
+        private async void PreviewLagSfx_Click(object sender, RoutedEventArgs e)
+        {
+            bool prevEnabled = isLagSoundEnabled;
+            isLagSoundEnabled = true;
+            PlayDynamicLagSound(true);
+            await Task.Delay(720);
+            PlayDynamicLagSound(false);
+            isLagSoundEnabled = prevEnabled;
+        }
+
         private void PlayDynamicLagSound(bool isStart)
         {
             if (!isLagSoundEnabled) return;
 
             try
             {
-                string soundPath = isStart ? lagStartSoundPath : lagStopSoundPath;
-                if (!string.IsNullOrEmpty(soundPath) && File.Exists(soundPath))
+                string preset = GetSelectedLagSfxTag();
+                if (string.IsNullOrEmpty(lagSfxDir))
+                {
+                    lagSfxDir = Path.Combine(Path.GetTempPath(), "NullShiftSFX_v2");
+                    Directory.CreateDirectory(lagSfxDir);
+                }
+
+                string soundPath = Path.Combine(lagSfxDir, $"{preset}_{(isStart ? "start" : "stop")}.wav");
+                if (!File.Exists(soundPath))
+                {
+                    GenerateLagSfxWav(soundPath, preset, isStart);
+                }
+
+                if (File.Exists(soundPath))
                 {
                     lagAudioPlayer.Stop();
                     lagAudioPlayer.Open(new Uri(soundPath));
@@ -3112,27 +3352,42 @@ namespace MenuUI
             suppressVisualEvents = true;
             try
             {
-
                 SldVisBright.Value = 0.0;
                 SldVisContrast.Value = 1.0;
                 SldVisSat.Value = 1.0;
                 SldVisGamma.Value = 1.0;
+                SldVisHue.Value = 0.0;
+                SldVisTemp.Value = 0.0;
+                SldVisTint.Value = 0.0;
+                SldVisExposure.Value = 1.0;
+                SldVisShadowLift.Value = 0.0;
+                SldVisBloom.Value = 0.0;
+                SldVisChromatic.Value = 0.0;
+                SldVisOutline.Value = 0.0;
                 SldVisR.Value = 1.0;
                 SldVisG.Value = 1.0;
                 SldVisB.Value = 1.0;
                 ChkVisInvert.IsChecked = false;
                 ChkVisGray.IsChecked = false;
+                ChkWriteR.IsChecked = true;
+                ChkWriteG.IsChecked = true;
+                ChkWriteB.IsChecked = true;
+                VisualTonemapCombo.SelectedIndex = 0;
+                VisualChannelMapCombo.SelectedIndex = 0;
+                VisualColorFilterCombo.SelectedIndex = 0;
 
                 if (preset == "VIBRANCE")
                 {
                     SldVisSat.Value = 1.65;
                     SldVisContrast.Value = 1.10;
+                    SldVisBloom.Value = 0.15;
                 }
                 else if (preset == "NIGHT")
                 {
                     SldVisBright.Value = 0.14;
                     SldVisContrast.Value = 1.15;
                     SldVisGamma.Value = 1.55;
+                    SldVisShadowLift.Value = 0.16;
                     SldVisG.Value = 1.15;
                 }
                 else if (preset == "CONTRAST")
@@ -3140,6 +3395,15 @@ namespace MenuUI
                     SldVisContrast.Value = 1.45;
                     SldVisSat.Value = 1.30;
                     SldVisGamma.Value = 1.15;
+                    SldVisOutline.Value = 0.45;
+                }
+                else if (preset == "ACES_HDR")
+                {
+                    VisualTonemapCombo.SelectedIndex = 1;
+                    SldVisExposure.Value = 1.45;
+                    SldVisContrast.Value = 1.15;
+                    SldVisSat.Value = 1.25;
+                    SldVisBloom.Value = 0.30;
                 }
                 else if (preset == "THERMAL")
                 {
@@ -3148,11 +3412,28 @@ namespace MenuUI
                     SldVisR.Value = 1.45;
                     SldVisG.Value = 0.90;
                     SldVisB.Value = 0.55;
+                    SldVisTemp.Value = 0.55;
                 }
                 else if (preset == "GRAY")
                 {
                     ChkVisGray.IsChecked = true;
                     SldVisContrast.Value = 1.20;
+                }
+                else if (preset == "CYBERPUNK")
+                {
+                    VisualTonemapCombo.SelectedIndex = 4;
+                    SldVisExposure.Value = 1.25;
+                    SldVisSat.Value = 1.55;
+                    SldVisHue.Value = -15.0;
+                    SldVisTint.Value = 0.45;
+                    SldVisChromatic.Value = 0.55;
+                    SldVisB.Value = 1.20;
+                }
+                else if (preset == "SEPIA")
+                {
+                    VisualColorFilterCombo.SelectedIndex = 1;
+                    SldVisContrast.Value = 1.10;
+                    SldVisTemp.Value = 0.25;
                 }
             }
             finally
@@ -3194,17 +3475,100 @@ namespace MenuUI
             if (isVisualFxEnabled) ApplyCurrentVisualFx();
         }
 
+        private void VisualCombo_Changed(object sender, SelectionChangedEventArgs e)
+        {
+            if (suppressVisualEvents || !IsLoaded) return;
+            if (isVisualFxEnabled) ApplyCurrentVisualFx();
+        }
+
         private void UpdateVisualLabels()
         {
             if (TxtVisBright == null || TxtVisContrast == null || TxtVisSat == null || TxtVisGamma == null ||
-                TxtVisR == null || TxtVisG == null || TxtVisB == null) return;
-            TxtVisBright.Text = SldVisBright.Value.ToString("0.00", CultureInfo.InvariantCulture);
-            TxtVisContrast.Text = SldVisContrast.Value.ToString("0.00", CultureInfo.InvariantCulture);
-            TxtVisSat.Text = SldVisSat.Value.ToString("0.00", CultureInfo.InvariantCulture);
-            TxtVisGamma.Text = SldVisGamma.Value.ToString("0.00", CultureInfo.InvariantCulture);
-            TxtVisR.Text = SldVisR.Value.ToString("0.00", CultureInfo.InvariantCulture);
-            TxtVisG.Text = SldVisG.Value.ToString("0.00", CultureInfo.InvariantCulture);
-            TxtVisB.Text = SldVisB.Value.ToString("0.00", CultureInfo.InvariantCulture);
+                TxtVisR == null || TxtVisG == null || TxtVisB == null || TxtVisHue == null ||
+                TxtVisTemp == null || TxtVisTint == null || TxtVisExposure == null ||
+                TxtVisShadowLift == null || TxtVisBloom == null || TxtVisChromatic == null || TxtVisOutline == null) return;
+            var ic = CultureInfo.InvariantCulture;
+            TxtVisBright.Text = SldVisBright.Value.ToString("0.00", ic);
+            TxtVisContrast.Text = SldVisContrast.Value.ToString("0.00", ic);
+            TxtVisSat.Text = SldVisSat.Value.ToString("0.00", ic);
+            TxtVisGamma.Text = SldVisGamma.Value.ToString("0.00", ic);
+            TxtVisHue.Text = $"{(int)Math.Round(SldVisHue.Value)}°";
+            TxtVisTemp.Text = SldVisTemp.Value.ToString("0.00", ic);
+            TxtVisTint.Text = SldVisTint.Value.ToString("0.00", ic);
+            TxtVisExposure.Text = SldVisExposure.Value.ToString("0.00", ic);
+            TxtVisShadowLift.Text = SldVisShadowLift.Value.ToString("0.00", ic);
+            TxtVisBloom.Text = SldVisBloom.Value.ToString("0.00", ic);
+            TxtVisChromatic.Text = SldVisChromatic.Value.ToString("0.00", ic);
+            TxtVisOutline.Text = SldVisOutline.Value.ToString("0.00", ic);
+            TxtVisR.Text = SldVisR.Value.ToString("0.00", ic);
+            TxtVisG.Text = SldVisG.Value.ToString("0.00", ic);
+            TxtVisB.Text = SldVisB.Value.ToString("0.00", ic);
+        }
+
+        private static float[] Multiply5x5(float[] a, float[] b)
+        {
+            float[] r = new float[25];
+            for (int row = 0; row < 5; row++)
+            {
+                for (int col = 0; col < 5; col++)
+                {
+                    float sum = 0f;
+                    for (int k = 0; k < 5; k++) sum += a[row * 5 + k] * b[k * 5 + col];
+                    r[row * 5 + col] = sum;
+                }
+            }
+            return r;
+        }
+
+        private static float[] BuildHueMatrix(double degrees)
+        {
+            double rad = degrees * Math.PI / 180.0;
+            float cosA = (float)Math.Cos(rad);
+            float sinA = (float)Math.Sin(rad);
+            const float lumR = 0.213f, lumG = 0.715f, lumB = 0.072f;
+            return new float[25]
+            {
+                lumR + cosA * (1 - lumR) + sinA * (-lumR),         lumG + cosA * (-lumG) + sinA * (-lumG),           lumB + cosA * (-lumB) + sinA * (1 - lumB), 0f, 0f,
+                lumR + cosA * (-lumR) + sinA * (0.143f),           lumG + cosA * (1 - lumG) + sinA * (0.140f),       lumB + cosA * (-lumB) + sinA * (-0.283f),  0f, 0f,
+                lumR + cosA * (-lumR) + sinA * (-(1 - lumR)),      lumG + cosA * (-lumG) + sinA * (lumG),            lumB + cosA * (1 - lumB) + sinA * (lumB),  0f, 0f,
+                0f, 0f, 0f, 1f, 0f,
+                0f, 0f, 0f, 0f, 1f
+            };
+        }
+
+        private static float[] BuildColorFilterMatrix(string filterTag)
+        {
+            switch (filterTag)
+            {
+                case "SEPIA":
+                    return new float[25] { 0.393f, 0.349f, 0.272f, 0f, 0f, 0.769f, 0.686f, 0.534f, 0f, 0f, 0.189f, 0.168f, 0.131f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f };
+                case "PROTANOPIA":
+                    return new float[25] { 0.567f, 0.558f, 0.000f, 0f, 0f, 0.433f, 0.442f, 0.242f, 0f, 0f, 0.000f, 0.000f, 0.758f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f };
+                case "DEUTERANOPIA":
+                    return new float[25] { 0.625f, 0.700f, 0.000f, 0f, 0f, 0.375f, 0.300f, 0.300f, 0f, 0f, 0.000f, 0.000f, 0.700f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f };
+                case "TRITANOPIA":
+                    return new float[25] { 0.950f, 0.000f, 0.000f, 0f, 0f, 0.050f, 0.433f, 0.475f, 0f, 0f, 0.000f, 0.567f, 0.525f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f };
+                default:
+                    return new float[25] { 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f, 0f, 0f, 0f, 0f, 0f, 1f };
+            }
+        }
+
+        private static float[] BuildChannelMapMatrix(string mapTag)
+        {
+            int[] idx = { 0, 1, 2 };
+            if (mapTag == "BGR") idx = new[] { 2, 1, 0 };
+            else if (mapTag == "GRB") idx = new[] { 1, 0, 2 };
+            else if (mapTag == "RBG") idx = new[] { 0, 2, 1 };
+            else if (mapTag == "BRG") idx = new[] { 2, 0, 1 };
+            else if (mapTag == "GBR") idx = new[] { 1, 2, 0 };
+
+            float[] m = new float[25];
+            m[idx[0] * 5 + 0] = 1f;
+            m[idx[1] * 5 + 1] = 1f;
+            m[idx[2] * 5 + 2] = 1f;
+            m[18] = 1f;
+            m[24] = 1f;
+            return m;
         }
 
         private void ApplyCurrentVisualFx()
@@ -3219,11 +3583,16 @@ namespace MenuUI
                 float bright = (float)SldVisBright.Value;
                 float contrast = (float)SldVisContrast.Value;
                 float sat = (ChkVisGray.IsChecked == true) ? 0.0f : (float)SldVisSat.Value;
-                float gainR = (float)SldVisR.Value;
-                float gainG = (float)SldVisG.Value;
-                float gainB = (float)SldVisB.Value;
+                float temp = (float)SldVisTemp.Value;
+                float tint = (float)SldVisTint.Value;
+                float chromatic = (float)SldVisChromatic.Value;
+                float outline = (float)SldVisOutline.Value;
+                float gainR = (float)SldVisR.Value * (1.0f + temp * 0.25f + tint * 0.12f + chromatic * 0.14f) * (ChkWriteR.IsChecked == true ? 1f : 0f);
+                float gainG = (float)SldVisG.Value * (1.0f - tint * 0.18f - chromatic * 0.05f) * (ChkWriteG.IsChecked == true ? 1f : 0f);
+                float gainB = (float)SldVisB.Value * (1.0f - temp * 0.25f + tint * 0.12f + chromatic * 0.12f) * (ChkWriteB.IsChecked == true ? 1f : 0f);
                 bool invert = ChkVisInvert.IsChecked == true;
 
+                float effectiveContrast = contrast * (1.0f + outline * 0.35f);
                 float rw = 0.2126f, gw = 0.7152f, bw = 0.0722f;
                 float sr = (1.0f - sat) * rw;
                 float sg = (1.0f - sat) * gw;
@@ -3231,16 +3600,44 @@ namespace MenuUI
 
                 float sign = invert ? -1.0f : 1.0f;
                 float invOffset = invert ? 1.0f : 0.0f;
-                float t = (0.5f * (1.0f - contrast) + bright) * sign + invOffset;
+                float t = (0.5f * (1.0f - effectiveContrast) + bright) * sign + invOffset;
 
-                float[] m = new float[25]
+                float[] baseM = new float[25]
                 {
-                    (sr + sat) * contrast * gainR * sign, sr * contrast * gainG * sign,         sr * contrast * gainB * sign,         0f, 0f,
-                    sg * contrast * gainR * sign,         (sg + sat) * contrast * gainG * sign, sg * contrast * gainB * sign,         0f, 0f,
-                    sb * contrast * gainR * sign,         sb * contrast * gainG * sign,         (sb + sat) * contrast * gainB * sign, 0f, 0f,
-                    0f,                                   0f,                                   0f,                                   1f, 0f,
-                    t,                                    t,                                    t,                                    0f, 1f
+                    (sr + sat) * effectiveContrast * sign, sr * effectiveContrast * sign,         sr * effectiveContrast * sign,         0f, 0f,
+                    sg * effectiveContrast * sign,         (sg + sat) * effectiveContrast * sign, sg * effectiveContrast * sign,         0f, 0f,
+                    sb * effectiveContrast * sign,         sb * effectiveContrast * sign,         (sb + sat) * effectiveContrast * sign, 0f, 0f,
+                    0f,                                    0f,                                    0f,                                    1f, 0f,
+                    t,                                     t,                                     t,                                     0f, 1f
                 };
+
+                float[] m = baseM;
+                if (Math.Abs(SldVisHue.Value) > 0.5)
+                {
+                    m = Multiply5x5(m, BuildHueMatrix(SldVisHue.Value));
+                }
+
+                string filterTag = (VisualColorFilterCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "NONE";
+                if (filterTag != "NONE")
+                {
+                    m = Multiply5x5(m, BuildColorFilterMatrix(filterTag));
+                }
+
+                string mapTag = (VisualChannelMapCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "RGB";
+                if (mapTag != "RGB")
+                {
+                    m = Multiply5x5(m, BuildChannelMapMatrix(mapTag));
+                }
+
+                float[] gainM = new float[25]
+                {
+                    gainR, 0f, 0f, 0f, 0f,
+                    0f, gainG, 0f, 0f, 0f,
+                    0f, 0f, gainB, 0f, 0f,
+                    0f, 0f, 0f, 1f, 0f,
+                    0f, 0f, 0f, 0f, 1f
+                };
+                m = Multiply5x5(m, gainM);
 
                 if (magInitialized)
                 {
@@ -3248,8 +3645,10 @@ namespace MenuUI
                     MagSetFullscreenColorEffect(ref effect);
                 }
 
-                ApplyHardwareGamma((float)SldVisGamma.Value);
+                string tonemapOp = (VisualTonemapCombo?.SelectedItem as ComboBoxItem)?.Tag?.ToString() ?? "LINEAR";
+                ApplyHardwareLut((float)SldVisGamma.Value, tonemapOp, (float)SldVisExposure.Value, (float)SldVisShadowLift.Value, (float)SldVisBloom.Value, outline);
                 UpdateMatrixPreview(m);
+                UpdateVulkanUniformsPreview(tonemapOp);
             }
             catch (Exception ex)
             {
@@ -3257,7 +3656,13 @@ namespace MenuUI
             }
         }
 
-        private void ApplyHardwareGamma(float gamma)
+        private static double Uncharted2Curve(double x)
+        {
+            const double A = 0.15, B = 0.50, C = 0.10, D = 0.20, E = 0.02, F = 0.30;
+            return ((x * (A * x + C * B) + D * E) / (x * (A * x + B) + D * F)) - E / F;
+        }
+
+        private void ApplyHardwareLut(float gamma, string tonemapOp, float exposure, float shadowLift, float bloomLift, float edgeContrast)
         {
             IntPtr hdc = GetDC(IntPtr.Zero);
             if (hdc == IntPtr.Zero) return;
@@ -3285,10 +3690,44 @@ namespace MenuUI
                 };
 
                 double invGamma = 1.0 / Math.Max(0.2, gamma);
+                double u2White = Uncharted2Curve(11.2);
                 for (int i = 0; i < 256; i++)
                 {
-                    double normalized = i / 255.0;
-                    int val = (int)Math.Round(Math.Pow(normalized, invGamma) * 65535.0);
+                    double x = i / 255.0;
+                    x = Math.Max(0.0, x + shadowLift * Math.Pow(1.0 - x, 2.0));
+                    x *= exposure;
+
+                    if (bloomLift > 0.001 && x > 0.65)
+                    {
+                        x += (x - 0.65) * bloomLift * 0.85;
+                    }
+
+                    if (tonemapOp == "ACES")
+                    {
+                        x = (x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14);
+                    }
+                    else if (tonemapOp == "REINHARD")
+                    {
+                        x = x / (1.0 + x);
+                    }
+                    else if (tonemapOp == "REINHARD_EXT")
+                    {
+                        const double maxWhite = 2.0;
+                        x = (x * (1.0 + x / (maxWhite * maxWhite))) / (1.0 + x);
+                    }
+                    else if (tonemapOp == "UNCHARTED2")
+                    {
+                        x = Uncharted2Curve(x * 2.0) / u2White;
+                    }
+
+                    if (edgeContrast > 0.001)
+                    {
+                        double s = x * x * (3.0 - 2.0 * x);
+                        x = x * (1.0 - edgeContrast * 0.45) + s * (edgeContrast * 0.45);
+                    }
+
+                    x = Math.Max(0.0, Math.Min(1.0, x));
+                    int val = (int)Math.Round(Math.Pow(x, invGamma) * 65535.0);
                     if (val < 0) val = 0;
                     if (val > 65535) val = 65535;
                     ramp.Red[i] = ramp.Green[i] = ramp.Blue[i] = (ushort)val;
@@ -3299,6 +3738,21 @@ namespace MenuUI
             {
                 ReleaseDC(IntPtr.Zero, hdc);
             }
+        }
+
+        private void UpdateVulkanUniformsPreview(string tonemapOp)
+        {
+            if (TxtVulkanUniforms == null) return;
+            var ic = CultureInfo.InvariantCulture;
+            string rM = ChkWriteR.IsChecked == true ? "1" : "0";
+            string gM = ChkWriteG.IsChecked == true ? "1" : "0";
+            string bM = ChkWriteB.IsChecked == true ? "1" : "0";
+            TxtVulkanUniforms.Text =
+                $"tonemap_op  : {tonemapOp}\n" +
+                $"hdr_exposure: {SldVisExposure.Value.ToString("0.00", ic)}\n" +
+                $"bloom_lift  : {SldVisBloom.Value.ToString("0.00", ic)}\n" +
+                $"chromatic   : {SldVisChromatic.Value.ToString("0.00", ic)}\n" +
+                $"write_mask  : R{rM} G{gM} B{bM}";
         }
 
         private void RestoreDefaultVisualFx()

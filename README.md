@@ -14,13 +14,13 @@ A modern, dark-themed Windows desktop utility combining a multi-threaded C++17 m
   - Unlimited scrollable watch/editor cards with custom `Name`, `Address` (or pointer chain `0xBase|off1|off2`), `Type` (`Int32`, `Float`, `Double`), live values, single write, and value lock
 - **Coordinates & Teleport**
   - Base address + multi-level pointer chain resolver, live X/Y/Z preview, axis nudge controls, and hotkey-bound saved locations
-- **DirectX / DWM Post-FX (`Visuals FX`)**
-  - Real-time GPU compositor 5x5 RGBA color matrix (`Magnification.dll`) + hardware gamma ramp (`SetDeviceGammaRamp`)
-  - Presets (`Vibrance`, `Night Boost`, `Hi-Contrast`, `Thermal`, `Grayscale`), RGB channel gain, invert, and live 5x5 matrix inspector with automatic display restore on exit
+- **Vulkan / DirectX Post-FX (`Visuals FX`)**
+  - Scrollable GPU compositor 5×5 RGBA color matrix (`Magnification.dll`) + 16-bit hardware LUT (`SetDeviceGammaRamp`)
+  - Vulkan HDR Tone Mapping (`ACES Filmic`, `Reinhard`, `Reinhard Extended`, `Uncharted 2`), HDR Exposure, Shadow Lift, Bloom Lift, Chromatic FX, Edge Contrast, Hue/Temperature/Tint, per-channel Color Write Mask (`R/G/B`), Channel Permutation (`RGB/BGR/GRB/...`), Color Vision filters, and 9 quick presets with automatic display restore on exit
 - **Macro, Trigger Bot & Key Remapper**
   - Auto-clicker, Left/Right auto-hold, pixel-change trigger bot (center or cursor-follow), and real-time key remapper
 - **Lag Switch & Process Freezer**
-  - WinDivert-based network latency/jitter/drop simulator with direction toggle, SFX, and timer overlay
+  - WinDivert-based network latency/jitter/drop simulator with direction toggle, 8 synthesized Time-Stop/Time-Resume SFX packs with live preview, and timer overlay
   - Process Freezer (`NtSuspendProcess` / `NtResumeProcess`) & Time Dilation
 - **Lua 5.5 Script Engine**
   - Built-in AvalonEdit code editor with Lua 5.5 runtime and Logitech-compatible macro API
@@ -30,7 +30,7 @@ A modern, dark-themed Windows desktop utility combining a multi-threaded C++17 m
 
 ## Download
 
-Download the latest versioned standalone executable from the **[Releases](../../releases)** page (`NullShift-v1.0.1.exe`).
+Download the latest versioned standalone executable from the **[Releases](../../releases)** page (`NullShift-v1.1.0.exe`).
 
 ## Building from Source
 

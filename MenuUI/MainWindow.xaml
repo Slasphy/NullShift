@@ -315,16 +315,21 @@
 
             <Border Grid.Row="0" Background="{DynamicResource BgHeader}" CornerRadius="12,12,0,0" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="0,0,0,1">
                 <Grid Margin="16,0,12,0">
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*"/>
+                        <ColumnDefinition Width="Auto"/>
+                    </Grid.ColumnDefinitions>
+                    <StackPanel Grid.Column="0" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
                         <TextBlock Text="◈" Foreground="{DynamicResource AccentPrimary}" FontSize="16" FontWeight="Bold" VerticalAlignment="Center" Margin="0,0,8,0"/>
                         <TextBlock Text="NULLSHIFT" Foreground="{DynamicResource TextPrimary}" FontFamily="Segoe UI" FontWeight="Bold" FontSize="13.5" VerticalAlignment="Center"/>
-                        <TextBlock Text="v1.0.1" Foreground="{DynamicResource TextMuted}" FontFamily="Consolas" FontSize="10" VerticalAlignment="Center" Margin="6,2,0,0"/>
+                        <TextBlock Text="v1.1.0" Foreground="{DynamicResource TextMuted}" FontFamily="Consolas" FontSize="10" VerticalAlignment="Center" Margin="6,2,0,0"/>
                         <Border Background="{DynamicResource AccentBadgeBg}" CornerRadius="4" Padding="6,1" Margin="8,0,0,0" VerticalAlignment="Center">
                             <TextBlock x:Name="ThemeBadgeText" Text="PURE DARK" Foreground="{DynamicResource TextSecondary}" FontFamily="Segoe UI" FontSize="9" FontWeight="Bold"/>
                         </Border>
                     </StackPanel>
 
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                        <Button x:Name="BtnAlwaysOnTop" Content="📌" Width="28" Height="24" Background="{DynamicResource BgControl}" Foreground="{DynamicResource TextSecondary}" FontSize="11.5" Margin="0,0,6,0" ToolTip="Always on Top: OFF" Click="AlwaysOnTop_Click"/>
                         <Button Content="—" Width="28" Height="24" Background="{DynamicResource BgControl}" Foreground="{DynamicResource TextSecondary}" FontSize="13" Margin="0,0,6,0" Click="Minimize_Click"/>
                         <Button Content="✕" Width="28" Height="24" Background="#2A1418" Foreground="#EF4444" FontSize="12" FontWeight="Bold" Click="Close_Click"/>
                     </StackPanel>
@@ -440,11 +445,15 @@
                                 </Grid.RowDefinitions>
 
                                 <Grid Grid.Row="0" Margin="0,0,0,8">
-                                    <StackPanel Orientation="Horizontal">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <StackPanel Grid.Column="0" Orientation="Horizontal">
                                         <Button x:Name="BtnScanViewResults" Content="Results" Background="{DynamicResource BgTabActive}" Foreground="{DynamicResource TextPrimary}" FontWeight="Bold" FontSize="10.5" Padding="10,4" Margin="0,0,4,0" Click="SwitchScannerLeftView_Click" Tag="RESULTS"/>
                                         <Button x:Name="BtnScanViewCt" Content=".CT Table" Background="Transparent" Foreground="{DynamicResource TextSecondary}" FontWeight="SemiBold" FontSize="10.5" Padding="10,4" Click="SwitchScannerLeftView_Click" Tag="CT"/>
                                     </StackPanel>
-                                    <TextBlock x:Name="ScanResultCountText" Text="Found: 0" Foreground="{DynamicResource TextSecondary}" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                    <TextBlock Grid.Column="1" x:Name="ScanResultCountText" Text="Found: 0" Foreground="{DynamicResource TextSecondary}" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="6,0,0,0"/>
                                 </Grid>
 
                                 <Grid x:Name="ScanResultsPanel" Grid.Row="1" Visibility="Visible">
@@ -456,8 +465,12 @@
                                     </Grid.RowDefinitions>
 
                                     <Grid Grid.Row="0" Margin="4,0,4,3">
-                                        <TextBlock Text="Address            Value        Prev" Foreground="{DynamicResource TextMuted}" FontFamily="Consolas" FontSize="9.5" VerticalAlignment="Center"/>
-                                        <Button Content="↻" HorizontalAlignment="Right" Background="Transparent" Foreground="#10B981" FontWeight="Bold" FontSize="12" Padding="4,0" ToolTip="Refresh Live Values" Click="ScanRefresh_Click"/>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="Address            Value        Prev" Foreground="{DynamicResource TextMuted}" FontFamily="Consolas" FontSize="9.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,6,0"/>
+                                        <Button Grid.Column="1" Content="↻" HorizontalAlignment="Right" Background="Transparent" Foreground="#10B981" FontWeight="Bold" FontSize="12" Padding="4,0" ToolTip="Refresh Live Values" Click="ScanRefresh_Click"/>
                                     </Grid>
 
                                     <ListBox x:Name="ScanResultsList" Grid.Row="1" Background="{DynamicResource BgInput}" Foreground="#10B981" BorderBrush="{DynamicResource BorderInput}" BorderThickness="1" FontFamily="Consolas" FontSize="10.5" SelectionChanged="ScanResultsList_SelectionChanged" Margin="0,0,0,6"/>
@@ -654,145 +667,327 @@
                         </Border>
                     </Grid>
 
-                    <Grid x:Name="VisualTab" Visibility="Collapsed">
-                        <Grid.ColumnDefinitions>
-                            <ColumnDefinition Width="1.08*"/>
-                            <ColumnDefinition Width="12"/>
-                            <ColumnDefinition Width="0.92*"/>
-                        </Grid.ColumnDefinitions>
+                    <ScrollViewer x:Name="VisualTab" Visibility="Collapsed" VerticalScrollBarVisibility="Auto" Padding="0,0,4,0">
+                        <StackPanel>
+                            <Border Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="12" Margin="0,0,0,10">
+                                <StackPanel>
+                                    <Grid Margin="0,0,0,10">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="Auto"/>
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
+                                            <TextBlock Text="VULKAN / DIRECTX POST-FX ENGINE" Foreground="{DynamicResource AccentPrimary}" FontFamily="Segoe UI" FontSize="11.5" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
+                                            <TextBlock Text="HDR Tone Mapping • Color Write Mask • Post-Processing Pipeline" Foreground="{DynamicResource TextMuted}" FontSize="9.5" TextTrimming="CharacterEllipsis"/>
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                            <Button x:Name="BtnBindVisualFx" Content="[Unbound]" Background="{DynamicResource BgControl}" Foreground="#F59E0B" Height="26" Padding="7,0" Margin="0,0,5,0" Click="StartBinding_Click" Tag="VISUAL_FX"/>
+                                            <Button x:Name="VisualFxToggleBtn" Content="OFF" Width="50" Height="26" Background="#EF4444" Foreground="White" FontWeight="Bold" Click="ToggleVisualFx_Click"/>
+                                        </StackPanel>
+                                    </Grid>
 
-                        <Border Grid.Column="0" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="12">
-                            <StackPanel>
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="Auto"/>
-                                    </Grid.ColumnDefinitions>
-                                    <StackPanel Grid.Column="0" VerticalAlignment="Center" Margin="0,0,8,0">
-                                        <TextBlock Text="DIRECTX / DWM POST-FX" Foreground="{DynamicResource AccentPrimary}" FontFamily="Segoe UI" FontSize="11.5" FontWeight="Bold" TextTrimming="CharacterEllipsis"/>
-                                        <TextBlock Text="GPU compositor color pipeline" Foreground="{DynamicResource TextMuted}" FontSize="9.5" TextTrimming="CharacterEllipsis"/>
-                                    </StackPanel>
-                                    <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                                        <Button x:Name="BtnBindVisualFx" Content="[Unbound]" Background="{DynamicResource BgControl}" Foreground="#F59E0B" Height="26" Padding="7,0" Margin="0,0,5,0" Click="StartBinding_Click" Tag="VISUAL_FX"/>
-                                        <Button x:Name="VisualFxToggleBtn" Content="OFF" Width="50" Height="26" Background="#EF4444" Foreground="White" FontWeight="Bold" Click="ToggleVisualFx_Click"/>
-                                    </StackPanel>
-                                </Grid>
-
-                                <TextBlock Text="Quick Presets" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" Margin="0,0,0,5"/>
-                                <Grid Margin="0,0,0,10">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="*"/>
-                                    </Grid.ColumnDefinitions>
-                                    <Grid.RowDefinitions>
-                                        <RowDefinition Height="26"/>
-                                        <RowDefinition Height="4"/>
-                                        <RowDefinition Height="26"/>
-                                    </Grid.RowDefinitions>
-                                    <Button Grid.Row="0" Grid.Column="0" Content="✨ Vibrance" Background="{DynamicResource BgControl}" Foreground="#10B981" FontWeight="SemiBold" FontSize="10.5" Margin="0,0,3,0" Tag="VIBRANCE" Click="ApplyVisualPreset_Click"/>
-                                    <Button Grid.Row="0" Grid.Column="1" Content="🌙 Night Boost" Background="{DynamicResource BgControl}" Foreground="#38BDF8" FontWeight="SemiBold" FontSize="10.5" Margin="3,0,3,0" Tag="NIGHT" Click="ApplyVisualPreset_Click"/>
-                                    <Button Grid.Row="0" Grid.Column="2" Content="⚡ Hi-Contrast" Background="{DynamicResource BgControl}" Foreground="#F59E0B" FontWeight="SemiBold" FontSize="10.5" Margin="3,0,0,0" Tag="CONTRAST" Click="ApplyVisualPreset_Click"/>
-                                    <Button Grid.Row="2" Grid.Column="0" Content="🔥 Thermal" Background="{DynamicResource BgControl}" Foreground="#EF4444" FontWeight="SemiBold" FontSize="10.5" Margin="0,0,3,0" Tag="THERMAL" Click="ApplyVisualPreset_Click"/>
-                                    <Button Grid.Row="2" Grid.Column="1" Content="◐ Grayscale" Background="{DynamicResource BgControl}" Foreground="{DynamicResource TextPrimary}" FontWeight="SemiBold" FontSize="10.5" Margin="3,0,3,0" Tag="GRAY" Click="ApplyVisualPreset_Click"/>
-                                    <Button Grid.Row="2" Grid.Column="2" Content="↺ Reset FX" Background="#2A1418" Foreground="#EF4444" FontWeight="SemiBold" FontSize="10.5" Margin="3,0,0,0" Tag="NORMAL" Click="ApplyVisualPreset_Click"/>
-                                </Grid>
-
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="86"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="40"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Brightness" Foreground="{DynamicResource TextSecondary}" FontSize="11" VerticalAlignment="Center"/>
-                                    <Slider x:Name="SldVisBright" Grid.Column="1" Minimum="-0.5" Maximum="0.5" Value="0" TickFrequency="0.02" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
-                                    <TextBlock x:Name="TxtVisBright" Grid.Column="2" Text="0.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                                </Grid>
-
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="86"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="40"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Contrast" Foreground="{DynamicResource TextSecondary}" FontSize="11" VerticalAlignment="Center"/>
-                                    <Slider x:Name="SldVisContrast" Grid.Column="1" Minimum="0.5" Maximum="2.0" Value="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
-                                    <TextBlock x:Name="TxtVisContrast" Grid.Column="2" Text="1.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                                </Grid>
-
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="86"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="40"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Vibrance" Foreground="{DynamicResource TextSecondary}" FontSize="11" VerticalAlignment="Center"/>
-                                    <Slider x:Name="SldVisSat" Grid.Column="1" Minimum="0.0" Maximum="2.5" Value="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
-                                    <TextBlock x:Name="TxtVisSat" Grid.Column="2" Text="1.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                                </Grid>
-
-                                <Grid Margin="0,0,0,6">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="86"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="40"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Gamma" Foreground="{DynamicResource TextSecondary}" FontSize="11" VerticalAlignment="Center"/>
-                                    <Slider x:Name="SldVisGamma" Grid.Column="1" Minimum="0.5" Maximum="2.5" Value="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
-                                    <TextBlock x:Name="TxtVisGamma" Grid.Column="2" Text="1.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                                </Grid>
-
-                                <StackPanel Orientation="Horizontal" Margin="0,4,0,0">
-                                    <CheckBox x:Name="ChkVisInvert" Content="Invert Colors" Margin="0,0,16,0" Checked="VisualCheck_Changed" Unchecked="VisualCheck_Changed"/>
-                                    <CheckBox x:Name="ChkVisGray" Content="Grayscale" Checked="VisualCheck_Changed" Unchecked="VisualCheck_Changed"/>
+                                    <Grid>
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                            <ColumnDefinition Width="*"/>
+                                        </Grid.ColumnDefinitions>
+                                        <Grid.RowDefinitions>
+                                            <RowDefinition Height="26"/>
+                                            <RowDefinition Height="4"/>
+                                            <RowDefinition Height="26"/>
+                                            <RowDefinition Height="4"/>
+                                            <RowDefinition Height="26"/>
+                                        </Grid.RowDefinitions>
+                                        <Button Grid.Row="0" Grid.Column="0" Content="✨ Vibrance" Background="{DynamicResource BgControl}" Foreground="#10B981" FontWeight="SemiBold" FontSize="10.5" Margin="0,0,3,0" Tag="VIBRANCE" Click="ApplyVisualPreset_Click"/>
+                                        <Button Grid.Row="0" Grid.Column="1" Content="🌙 Night Boost" Background="{DynamicResource BgControl}" Foreground="#38BDF8" FontWeight="SemiBold" FontSize="10.5" Margin="3,0,3,0" Tag="NIGHT" Click="ApplyVisualPreset_Click"/>
+                                        <Button Grid.Row="0" Grid.Column="2" Content="⚡ Hi-Contrast" Background="{DynamicResource BgControl}" Foreground="#F59E0B" FontWeight="SemiBold" FontSize="10.5" Margin="3,0,0,0" Tag="CONTRAST" Click="ApplyVisualPreset_Click"/>
+                                        <Button Grid.Row="2" Grid.Column="0" Content="🎬 ACES HDR" Background="{DynamicResource BgControl}" Foreground="#A855F7" FontWeight="SemiBold" FontSize="10.5" Margin="0,0,3,0" Tag="ACES_HDR" Click="ApplyVisualPreset_Click"/>
+                                        <Button Grid.Row="2" Grid.Column="1" Content="🔥 Thermal" Background="{DynamicResource BgControl}" Foreground="#EF4444" FontWeight="SemiBold" FontSize="10.5" Margin="3,0,3,0" Tag="THERMAL" Click="ApplyVisualPreset_Click"/>
+                                        <Button Grid.Row="2" Grid.Column="2" Content="◐ Grayscale" Background="{DynamicResource BgControl}" Foreground="{DynamicResource TextPrimary}" FontWeight="SemiBold" FontSize="10.5" Margin="3,0,0,0" Tag="GRAY" Click="ApplyVisualPreset_Click"/>
+                                        <Button Grid.Row="4" Grid.Column="0" Content="🟣 Cyberpunk" Background="{DynamicResource BgControl}" Foreground="#EC4899" FontWeight="SemiBold" FontSize="10.5" Margin="0,0,3,0" Tag="CYBERPUNK" Click="ApplyVisualPreset_Click"/>
+                                        <Button Grid.Row="4" Grid.Column="1" Content="🏜 Sepia Film" Background="{DynamicResource BgControl}" Foreground="#D97706" FontWeight="SemiBold" FontSize="10.5" Margin="3,0,3,0" Tag="SEPIA" Click="ApplyVisualPreset_Click"/>
+                                        <Button Grid.Row="4" Grid.Column="2" Content="↺ Reset FX" Background="#2A1418" Foreground="#EF4444" FontWeight="SemiBold" FontSize="10.5" Margin="3,0,0,0" Tag="NORMAL" Click="ApplyVisualPreset_Click"/>
+                                    </Grid>
                                 </StackPanel>
-                            </StackPanel>
-                        </Border>
+                            </Border>
 
-                        <Border Grid.Column="2" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="12">
-                            <StackPanel>
-                                <TextBlock Text="RGB CHANNEL GAIN" Foreground="{DynamicResource AccentPrimary}" FontFamily="Segoe UI" FontSize="11" FontWeight="Bold" Margin="0,0,0,10"/>
+                            <Grid Margin="0,0,0,10">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
 
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="52"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="38"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Red" Foreground="#EF4444" FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center"/>
-                                    <Slider x:Name="SldVisR" Grid.Column="1" Minimum="0.0" Maximum="2.0" Value="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
-                                    <TextBlock x:Name="TxtVisR" Grid.Column="2" Text="1.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                                </Grid>
+                                <Border Grid.Column="0" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="12">
+                                    <StackPanel>
+                                        <TextBlock Text="COLOR GRADING &amp; TONE" Foreground="{DynamicResource AccentPrimary}" FontFamily="Segoe UI" FontSize="11" FontWeight="Bold" Margin="0,0,0,8"/>
 
-                                <Grid Margin="0,0,0,8">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="52"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="38"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Green" Foreground="#10B981" FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center"/>
-                                    <Slider x:Name="SldVisG" Grid.Column="1" Minimum="0.0" Maximum="2.0" Value="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
-                                    <TextBlock x:Name="TxtVisG" Grid.Column="2" Text="1.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                                </Grid>
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="78"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="42"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Brightness" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisBright" Grid.Column="1" Minimum="-0.5" Maximum="0.5" Value="0" TickFrequency="0.02" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisBright" Grid.Column="2" Text="0.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
 
-                                <Grid Margin="0,0,0,12">
-                                    <Grid.ColumnDefinitions>
-                                        <ColumnDefinition Width="52"/>
-                                        <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="38"/>
-                                    </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Blue" Foreground="#38BDF8" FontWeight="SemiBold" FontSize="11" VerticalAlignment="Center"/>
-                                    <Slider x:Name="SldVisB" Grid.Column="1" Minimum="0.0" Maximum="2.0" Value="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
-                                    <TextBlock x:Name="TxtVisB" Grid.Column="2" Text="1.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-                                </Grid>
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="78"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="42"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Contrast" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisContrast" Grid.Column="1" Minimum="0.5" Maximum="2.0" Value="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisContrast" Grid.Column="2" Text="1.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
 
-                                <TextBlock Text="LIVE 5x5 GPU COLOR MATRIX" Foreground="{DynamicResource TextMuted}" FontSize="10" FontWeight="SemiBold" Margin="0,0,0,6"/>
-                                <Border Background="{DynamicResource BgInput}" BorderBrush="{DynamicResource BorderInput}" BorderThickness="1" CornerRadius="6" Padding="8">
-                                    <TextBlock x:Name="TxtVisualMatrix" Text="[ 1.00  0.00  0.00  0.00  0.00 ]&#x0a;[ 0.00  1.00  0.00  0.00  0.00 ]&#x0a;[ 0.00  0.00  1.00  0.00  0.00 ]&#x0a;[ 0.00  0.00  0.00  1.00  0.00 ]&#x0a;[ 0.00  0.00  0.00  0.00  1.00 ]" Foreground="#10B981" FontFamily="Consolas" FontSize="10" LineHeight="16"/>
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="78"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="42"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Vibrance" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisSat" Grid.Column="1" Minimum="0.0" Maximum="2.5" Value="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisSat" Grid.Column="2" Text="1.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="78"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="42"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Gamma" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisGamma" Grid.Column="1" Minimum="0.5" Maximum="2.5" Value="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisGamma" Grid.Column="2" Text="1.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="78"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="42"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Hue Shift" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisHue" Grid.Column="1" Minimum="-180" Maximum="180" Value="0" TickFrequency="5" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisHue" Grid.Column="2" Text="0°" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="78"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="42"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Temperature" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisTemp" Grid.Column="1" Minimum="-1.0" Maximum="1.0" Value="0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisTemp" Grid.Column="2" Text="0.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="78"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="42"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Tint" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisTint" Grid.Column="1" Minimum="-1.0" Maximum="1.0" Value="0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisTint" Grid.Column="2" Text="0.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <StackPanel Orientation="Horizontal">
+                                            <CheckBox x:Name="ChkVisInvert" Content="Invert Colors" Margin="0,0,14,0" Checked="VisualCheck_Changed" Unchecked="VisualCheck_Changed"/>
+                                            <CheckBox x:Name="ChkVisGray" Content="Grayscale" Checked="VisualCheck_Changed" Unchecked="VisualCheck_Changed"/>
+                                        </StackPanel>
+                                    </StackPanel>
                                 </Border>
-                            </StackPanel>
-                        </Border>
-                    </Grid>
+
+                                <Border Grid.Column="2" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="12">
+                                    <StackPanel>
+                                        <TextBlock Text="VULKAN HDR &amp; POST-PROCESSING" Foreground="#A855F7" FontFamily="Segoe UI" FontSize="11" FontWeight="Bold" Margin="0,0,0,8"/>
+
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="82"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Tone Mapper" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <ComboBox x:Name="VisualTonemapCombo" Grid.Column="1" SelectedIndex="0" SelectionChanged="VisualCombo_Changed">
+                                                <ComboBoxItem Content="Linear (Off)" Tag="LINEAR"/>
+                                                <ComboBoxItem Content="ACES Filmic" Tag="ACES"/>
+                                                <ComboBoxItem Content="Reinhard" Tag="REINHARD"/>
+                                                <ComboBoxItem Content="Reinhard Ext." Tag="REINHARD_EXT"/>
+                                                <ComboBoxItem Content="Uncharted 2" Tag="UNCHARTED2"/>
+                                            </ComboBox>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="82"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="40"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="HDR Exposure" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisExposure" Grid.Column="1" Minimum="0.25" Maximum="3.0" Value="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisExposure" Grid.Column="2" Text="1.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="82"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="40"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Shadow Lift" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisShadowLift" Grid.Column="1" Minimum="-0.3" Maximum="0.3" Value="0.0" TickFrequency="0.02" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisShadowLift" Grid.Column="2" Text="0.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="82"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="40"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Bloom Lift" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisBloom" Grid.Column="1" Minimum="0.0" Maximum="1.0" Value="0.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisBloom" Grid.Column="2" Text="0.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="82"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="40"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Chromatic FX" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisChromatic" Grid.Column="1" Minimum="0.0" Maximum="1.0" Value="0.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisChromatic" Grid.Column="2" Text="0.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,4">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="82"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="40"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Edge Contrast" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisOutline" Grid.Column="1" Minimum="0.0" Maximum="1.0" Value="0.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisOutline" Grid.Column="2" Text="0.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+
+                            <Grid>
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="10"/>
+                                    <ColumnDefinition Width="*"/>
+                                </Grid.ColumnDefinitions>
+
+                                <Border Grid.Column="0" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="12">
+                                    <StackPanel>
+                                        <TextBlock Text="COLOR WRITE MASK &amp; RGB GAIN" Foreground="#10B981" FontFamily="Segoe UI" FontSize="11" FontWeight="Bold" Margin="0,0,0,8"/>
+
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <CheckBox x:Name="ChkWriteR" Grid.Column="0" Content="Write R" IsChecked="True" Foreground="#EF4444" Checked="VisualCheck_Changed" Unchecked="VisualCheck_Changed"/>
+                                            <CheckBox x:Name="ChkWriteG" Grid.Column="1" Content="Write G" IsChecked="True" Foreground="#10B981" Checked="VisualCheck_Changed" Unchecked="VisualCheck_Changed"/>
+                                            <CheckBox x:Name="ChkWriteB" Grid.Column="2" Content="Write B" IsChecked="True" Foreground="#38BDF8" Checked="VisualCheck_Changed" Unchecked="VisualCheck_Changed"/>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,7">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="82"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Channel Map" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <ComboBox x:Name="VisualChannelMapCombo" Grid.Column="1" SelectedIndex="0" SelectionChanged="VisualCombo_Changed">
+                                                <ComboBoxItem Content="RGB (Standard)" Tag="RGB"/>
+                                                <ComboBoxItem Content="BGR (Swapped)" Tag="BGR"/>
+                                                <ComboBoxItem Content="GRB" Tag="GRB"/>
+                                                <ComboBoxItem Content="RBG" Tag="RBG"/>
+                                                <ComboBoxItem Content="BRG" Tag="BRG"/>
+                                                <ComboBoxItem Content="GBR" Tag="GBR"/>
+                                            </ComboBox>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,8">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="82"/>
+                                                <ColumnDefinition Width="*"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Color Filter" Foreground="{DynamicResource TextSecondary}" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <ComboBox x:Name="VisualColorFilterCombo" Grid.Column="1" SelectedIndex="0" SelectionChanged="VisualCombo_Changed">
+                                                <ComboBoxItem Content="None" Tag="NONE"/>
+                                                <ComboBoxItem Content="Sepia Film" Tag="SEPIA"/>
+                                                <ComboBoxItem Content="Protanopia" Tag="PROTANOPIA"/>
+                                                <ComboBoxItem Content="Deuteranopia" Tag="DEUTERANOPIA"/>
+                                                <ComboBoxItem Content="Tritanopia" Tag="TRITANOPIA"/>
+                                            </ComboBox>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="48"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="38"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Red" Foreground="#EF4444" FontWeight="SemiBold" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisR" Grid.Column="1" Minimum="0.0" Maximum="2.0" Value="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisR" Grid.Column="2" Text="1.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <Grid Margin="0,0,0,6">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="48"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="38"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Green" Foreground="#10B981" FontWeight="SemiBold" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisG" Grid.Column="1" Minimum="0.0" Maximum="2.0" Value="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisG" Grid.Column="2" Text="1.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+
+                                        <Grid>
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="48"/>
+                                                <ColumnDefinition Width="*"/>
+                                                <ColumnDefinition Width="38"/>
+                                            </Grid.ColumnDefinitions>
+                                            <TextBlock Text="Blue" Foreground="#38BDF8" FontWeight="SemiBold" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <Slider x:Name="SldVisB" Grid.Column="1" Minimum="0.0" Maximum="2.0" Value="1.0" TickFrequency="0.05" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VisualSlider_ValueChanged"/>
+                                            <TextBlock x:Name="TxtVisB" Grid.Column="2" Text="1.00" Foreground="{DynamicResource TextPrimary}" FontFamily="Consolas" FontSize="10" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                        </Grid>
+                                    </StackPanel>
+                                </Border>
+
+                                <Border Grid.Column="2" Background="{DynamicResource BgCard}" BorderBrush="{DynamicResource BorderSubtle}" BorderThickness="1" CornerRadius="8" Padding="12">
+                                    <StackPanel>
+                                        <TextBlock Text="LIVE 5x5 GPU MATRIX" Foreground="{DynamicResource TextMuted}" FontSize="10.5" FontWeight="Bold" Margin="0,0,0,6"/>
+                                        <Border Background="{DynamicResource BgInput}" BorderBrush="{DynamicResource BorderInput}" BorderThickness="1" CornerRadius="6" Padding="8" Margin="0,0,0,10">
+                                            <TextBlock x:Name="TxtVisualMatrix" Text="[ 1.00  0.00  0.00  0.00  0.00 ]&#x0a;[ 0.00  1.00  0.00  0.00  0.00 ]&#x0a;[ 0.00  0.00  1.00  0.00  0.00 ]&#x0a;[ 0.00  0.00  0.00  1.00  0.00 ]&#x0a;[ 0.00  0.00  0.00  0.00  1.00 ]" Foreground="#10B981" FontFamily="Consolas" FontSize="9.5" LineHeight="15"/>
+                                        </Border>
+
+                                        <TextBlock Text="VULKAN PIPELINE UNIFORMS" Foreground="{DynamicResource TextMuted}" FontSize="10.5" FontWeight="Bold" Margin="0,0,0,6"/>
+                                        <Border Background="{DynamicResource BgInput}" BorderBrush="{DynamicResource BorderInput}" BorderThickness="1" CornerRadius="6" Padding="8">
+                                            <TextBlock x:Name="TxtVulkanUniforms" Text="tonemap_op  : LINEAR&#x0a;hdr_exposure: 1.00&#x0a;bloom_lift  : 0.00&#x0a;chromatic   : 0.00&#x0a;write_mask  : R1 G1 B1" Foreground="#38BDF8" FontFamily="Consolas" FontSize="9.5" LineHeight="15"/>
+                                        </Border>
+                                    </StackPanel>
+                                </Border>
+                            </Grid>
+                        </StackPanel>
+                    </ScrollViewer>
 
                     <Grid x:Name="CoordTab" Visibility="Collapsed">
                         <Grid.ColumnDefinitions>
@@ -806,8 +1001,12 @@
                                 <TextBlock Text="COORDINATE ADDRESSES &amp; POINTERS" Foreground="{DynamicResource AccentPrimary}" FontFamily="Segoe UI" FontSize="11" FontWeight="Bold" Margin="0,0,0,8"/>
 
                                 <Grid Margin="0,0,0,2">
-                                    <TextBlock Text="Pos X" Foreground="{DynamicResource TextPrimary}" FontWeight="SemiBold" FontSize="10.5"/>
-                                    <TextBlock x:Name="LivePosXText" Text="Live: --" Foreground="#10B981" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right"/>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Pos X" Foreground="{DynamicResource TextPrimary}" FontWeight="SemiBold" FontSize="10.5" Margin="0,0,8,0"/>
+                                    <TextBlock Grid.Column="1" x:Name="LivePosXText" Text="Live: --" Foreground="#10B981" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
                                 </Grid>
                                 <Grid Margin="0,0,0,4">
                                     <Grid.ColumnDefinitions>
@@ -820,8 +1019,12 @@
                                 </Grid>
 
                                 <Grid Margin="0,4,0,2">
-                                    <TextBlock Text="Pos Y" Foreground="{DynamicResource TextPrimary}" FontWeight="SemiBold" FontSize="10.5"/>
-                                    <TextBlock x:Name="LivePosYText" Text="Live: --" Foreground="#10B981" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right"/>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Pos Y" Foreground="{DynamicResource TextPrimary}" FontWeight="SemiBold" FontSize="10.5" Margin="0,0,8,0"/>
+                                    <TextBlock Grid.Column="1" x:Name="LivePosYText" Text="Live: --" Foreground="#10B981" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
                                 </Grid>
                                 <Grid Margin="0,0,0,4">
                                     <Grid.ColumnDefinitions>
@@ -834,8 +1037,12 @@
                                 </Grid>
 
                                 <Grid Margin="0,4,0,2">
-                                    <TextBlock Text="Pos Z" Foreground="{DynamicResource TextPrimary}" FontWeight="SemiBold" FontSize="10.5"/>
-                                    <TextBlock x:Name="LivePosZText" Text="Live: --" Foreground="#10B981" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right"/>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="*"/>
+                                    </Grid.ColumnDefinitions>
+                                    <TextBlock Grid.Column="0" Text="Pos Z" Foreground="{DynamicResource TextPrimary}" FontWeight="SemiBold" FontSize="10.5" Margin="0,0,8,0"/>
+                                    <TextBlock Grid.Column="1" x:Name="LivePosZText" Text="Live: --" Foreground="#10B981" FontFamily="Consolas" FontSize="10.5" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"/>
                                 </Grid>
                                 <Grid Margin="0,0,0,8">
                                     <Grid.ColumnDefinitions>
@@ -1142,10 +1349,10 @@
                                 <Grid Margin="0,0,0,12">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="*"/>
-                                        <ColumnDefinition Width="90"/>
+                                        <ColumnDefinition Width="Auto"/>
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock Text="Switch Direction (IN/OUT)" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center"/>
-                                    <Button x:Name="BtnBindDirectionToggle" Grid.Column="1" Content="[Unbound]" Background="{DynamicResource BgControl}" Foreground="#F59E0B" Height="26" Click="StartBinding_Click" Tag="DIRECTION_TOGGLE"/>
+                                    <TextBlock Grid.Column="0" Text="Switch Direction (IN/OUT)" Foreground="{DynamicResource TextSecondary}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+                                    <Button x:Name="BtnBindDirectionToggle" Grid.Column="1" MinWidth="82" Content="[Unbound]" Background="{DynamicResource BgControl}" Foreground="#F59E0B" Height="26" Padding="8,0" Click="StartBinding_Click" Tag="DIRECTION_TOGGLE"/>
                                 </Grid>
 
                                 <Grid Margin="0,0,0,10">
@@ -1170,23 +1377,30 @@
                                 <Grid Margin="0,0,0,16">
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto"/>
-                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="106"/>
+                                        <ColumnDefinition Width="26"/>
                                         <ColumnDefinition Width="Auto"/>
                                         <ColumnDefinition Width="*"/>
                                     </Grid.ColumnDefinitions>
-                                    <Button Grid.Column="0" x:Name="BtnSoundMode" Background="Transparent" Padding="4,2" Click="BtnSoundMode_Click" VerticalAlignment="Center" Margin="0,0,6,0">
+                                    <Button Grid.Column="0" x:Name="BtnSoundMode" Background="Transparent" Padding="3,2" Click="BtnSoundMode_Click" VerticalAlignment="Center" Margin="0,0,5,0">
                                         <StackPanel Orientation="Horizontal">
-                                            <TextBlock x:Name="IconSoundMode" Text="&#xE768;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource AccentPrimary}" FontSize="15" VerticalAlignment="Center" Margin="0,0,5,0"/>
-                                            <TextBlock x:Name="TextSoundMode" Text="SFX: ON" Foreground="{DynamicResource AccentPrimary}" FontFamily="Segoe UI" FontWeight="SemiBold" FontSize="10.5" VerticalAlignment="Center"/>
+                                            <TextBlock x:Name="IconSoundMode" Text="&#xE768;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource AccentPrimary}" FontSize="14" VerticalAlignment="Center" Margin="0,0,4,0"/>
+                                            <TextBlock x:Name="TextSoundMode" Text="SFX: ON" Foreground="{DynamicResource AccentPrimary}" FontFamily="Segoe UI" FontWeight="SemiBold" FontSize="10" VerticalAlignment="Center"/>
                                         </StackPanel>
                                     </Button>
-                                    <ComboBox Grid.Column="1" x:Name="SoundEffectCombo" Width="82" Margin="0,0,6,0">
-                                        <ComboBoxItem Content="Default" IsSelected="True"/>
-                                        <ComboBoxItem Content="Digital"/>
-                                        <ComboBoxItem Content="Slow-Mo"/>
+                                    <ComboBox Grid.Column="1" x:Name="SoundEffectCombo" Margin="0,0,4,0" SelectionChanged="SoundEffectCombo_SelectionChanged">
+                                        <ComboBoxItem Content="Chrono Drop" Tag="CHRONO" IsSelected="True"/>
+                                        <ComboBoxItem Content="Digital Glitch" Tag="DIGITAL"/>
+                                        <ComboBoxItem Content="Slow-Mo Warp" Tag="SLOWMO"/>
+                                        <ComboBoxItem Content="EMP Pulse" Tag="EMP"/>
+                                        <ComboBoxItem Content="Crystal Freeze" Tag="CRYSTAL"/>
+                                        <ComboBoxItem Content="Void Rift" Tag="VOID"/>
+                                        <ComboBoxItem Content="Mech Lock" Tag="MECH"/>
+                                        <ComboBoxItem Content="Quantum Shift" Tag="QUANTUM"/>
                                     </ComboBox>
-                                    <TextBlock Grid.Column="2" Text="&#xE767;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource TextMuted}" FontSize="13" VerticalAlignment="Center" Margin="0,0,4,0"/>
-                                    <Slider Grid.Column="3" x:Name="VolumeSlider" Minimum="0" Maximum="1" Value="0.5" TickFrequency="0.1" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VolumeSlider_ValueChanged"/>
+                                    <Button Grid.Column="2" x:Name="BtnPreviewSfx" Content="▶" Height="24" Background="{DynamicResource BgControl}" Foreground="#10B981" FontSize="10" Margin="0,0,5,0" ToolTip="Preview Time-Stop &amp; Resume SFX" Click="PreviewLagSfx_Click"/>
+                                    <TextBlock Grid.Column="3" Text="&#xE767;" FontFamily="Segoe MDL2 Assets" Foreground="{DynamicResource TextMuted}" FontSize="12" VerticalAlignment="Center" Margin="0,0,3,0"/>
+                                    <Slider Grid.Column="4" x:Name="VolumeSlider" Minimum="0" Maximum="1" Value="0.6" TickFrequency="0.1" IsSnapToTickEnabled="True" VerticalAlignment="Center" ValueChanged="VolumeSlider_ValueChanged"/>
                                 </Grid>
 
                                 <Grid>
@@ -1286,8 +1500,12 @@
                             </Border>
 
                             <Grid Grid.Row="2">
-                                <TextBlock x:Name="LuaStatusText" Text="Status: Idle" Foreground="{DynamicResource TextSecondary}" FontFamily="Segoe UI" VerticalAlignment="Center"/>
-                                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*"/>
+                                    <ColumnDefinition Width="Auto"/>
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Grid.Column="0" x:Name="LuaStatusText" Text="Status: Idle" Foreground="{DynamicResource TextSecondary}" FontFamily="Segoe UI" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="0,0,8,0"/>
+                                <StackPanel Grid.Column="1" Orientation="Horizontal" HorizontalAlignment="Right">
                                     <Button x:Name="BtnBindLuaStop" Content="[Key]" Background="{DynamicResource BgControl}" Foreground="#F59E0B" Padding="8,4" Margin="0,0,6,0" Click="StartBinding_Click" Tag="LUA_STOP"/>
                                     <Button x:Name="LuaStopBtn" Content="⏹ Stop" Background="#EF4444" Foreground="White" FontWeight="Bold" Width="76" Height="28" Margin="0,0,10,0" Click="StopLua_Click" IsEnabled="False"/>
                                     <Button x:Name="BtnBindLuaRun" Content="[Key]" Background="{DynamicResource BgControl}" Foreground="#F59E0B" Padding="8,4" Margin="0,0,6,0" Click="StartBinding_Click" Tag="LUA_RUN"/>
