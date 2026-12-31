@@ -2,10 +2,10 @@
 #include <windows.h>
 #include <d3d9.h>
 #include <d3d11.h>
+#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
-#include <unordered_map>
 #include <vector>
 
 #pragma pack(push, 1)
@@ -59,21 +59,15 @@ typedef void (STDMETHODCALLTYPE* PFN_D3D11DrawIndexedInstanced)(ID3D11DeviceCont
 typedef void (STDMETHODCALLTYPE* PFN_D3D11DrawInstanced)(ID3D11DeviceContext*, UINT, UINT, UINT, UINT);
 typedef void (STDMETHODCALLTYPE* PFN_D3D11DrawIndexedInstancedIndirect)(ID3D11DeviceContext*, ID3D11Buffer*, UINT);
 typedef void (STDMETHODCALLTYPE* PFN_D3D11DrawInstancedIndirect)(ID3D11DeviceContext*, ID3D11Buffer*, UINT);
+typedef void (STDMETHODCALLTYPE* PFN_D3D11RSSetState)(ID3D11DeviceContext*, ID3D11RasterizerState*);
+typedef void (STDMETHODCALLTYPE* PFN_D3D11OMSetDepthStencilState)(ID3D11DeviceContext*, ID3D11DepthStencilState*, UINT);
+typedef void (STDMETHODCALLTYPE* PFN_D3D11OMSetBlendState)(ID3D11DeviceContext*, ID3D11BlendState*, const FLOAT[4], UINT);
 
 struct InlineHookRecord {
     uint8_t* target;
     uint8_t origBytes[16];
     size_t patchLen;
     void* trampPage;
-};
-
-struct D3D11DeviceCache {
-    ID3D11RasterizerState* rsState = nullptr;
-    ID3D11DepthStencilState* dsState = nullptr;
-    ID3D11BlendState* bsState = nullptr;
-    uint64_t rsKey = 0;
-    uint64_t dsKey = 0;
-    uint32_t bsKey = 0;
 };
 
 static HMODULE g_selfModule = nullptr;
@@ -92,9 +86,20 @@ static PFN_D3D11DrawIndexedInstanced g_origD11DrawIndexedInstanced = nullptr;
 static PFN_D3D11DrawInstanced g_origD11DrawInstanced = nullptr;
 static PFN_D3D11DrawIndexedInstancedIndirect g_origD11DrawIndexedInstancedIndirect = nullptr;
 static PFN_D3D11DrawInstancedIndirect g_origD11DrawInstancedIndirect = nullptr;
+static PFN_D3D11RSSetState g_origD11RSSetState = nullptr;
+static PFN_D3D11OMSetDepthStencilState g_origD11OMSetDepthStencilState = nullptr;
+static PFN_D3D11OMSetBlendState g_origD11OMSetBlendState = nullptr;
 
-static std::mutex g_d11CacheMutex;
-static std::unordered_map<ID3D11Device*, D3D11DeviceCache> g_d11Cache;
+static std::atomic<ID3D11Device*> g_gameD11Device{ nullptr };
+static std::atomic<ID3D11RasterizerState*> g_overrideRS{ nullptr };
+static std::atomic<ID3D11DepthStencilState*> g_overrideDS{ nullptr };
+static std::atomic<ID3D11BlendState*> g_overrideBS{ nullptr };
+static std::atomic<bool> g_rasterDiscard{ false };
+
+static std::vector<IUnknown*> g_retiredObjects;
+static uint64_t g_lastRsKey = 0;
+static uint64_t g_lastDsKey = 0;
+static uint32_t g_lastBsKey = 0;
 
 static NullShiftGfxSharedConfig g_cfg{};
 static volatile LONG g_cfgValid = 0;
@@ -250,11 +255,102 @@ static void RemoveAllInlineHooks() {
             VirtualProtect(it->target, it->patchLen, oldProt, &oldProt);
         }
     }
-    Sleep(80);
+    Sleep(100);
     for (auto& h : g_inlineHooks) {
         if (h.trampPage) VirtualFree(h.trampPage, 0, MEM_RELEASE);
     }
     g_inlineHooks.clear();
+}
+
+static void RebuildD3D11OverrideStatesAsync() {
+    ID3D11Device* dev = g_gameD11Device.load(std::memory_order_acquire);
+    if (!dev) return;
+
+    if (!g_cfgValid) {
+        g_overrideRS.store(nullptr, std::memory_order_release);
+        g_overrideDS.store(nullptr, std::memory_order_release);
+        g_overrideBS.store(nullptr, std::memory_order_release);
+        g_rasterDiscard.store(false, std::memory_order_relaxed);
+        return;
+    }
+
+    NullShiftGfxSharedConfig c = g_cfg;
+    g_rasterDiscard.store(c.rasterizerDiscard != 0, std::memory_order_relaxed);
+
+    bool wantRS = (c.polygonMode >= 0) || (c.cullMode >= 0) || (c.frontFace >= 0) || (c.depthClampMode > 0) || (c.depthBiasEnable != 0);
+    if (!wantRS) {
+        g_overrideRS.store(nullptr, std::memory_order_release);
+        g_lastRsKey = 0;
+    } else {
+        uint64_t key = 1ULL
+            | ((uint64_t)(c.polygonMode + 2) << 2)
+            | ((uint64_t)(c.cullMode + 2) << 6)
+            | ((uint64_t)(c.frontFace + 2) << 10)
+            | ((uint64_t)(c.depthClampMode) << 14)
+            | ((uint64_t)(c.depthBiasEnable ? 1 : 0) << 18);
+        if (key != g_lastRsKey) {
+            D3D11_RASTERIZER_DESC desc{};
+            desc.FillMode = (c.polygonMode == 1 || c.polygonMode == 2) ? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID;
+            desc.CullMode = (c.cullMode == 0) ? D3D11_CULL_NONE : (c.cullMode == 1 ? D3D11_CULL_FRONT : D3D11_CULL_BACK);
+            desc.FrontCounterClockwise = (c.frontFace == 0) ? TRUE : FALSE;
+            desc.DepthClipEnable = (c.depthClampMode == 1) ? FALSE : TRUE;
+            desc.ScissorEnable = FALSE;
+            desc.MultisampleEnable = TRUE;
+            desc.AntialiasedLineEnable = TRUE;
+            if (c.depthBiasEnable) {
+                desc.DepthBias = (INT)(c.depthBiasConstant * -10);
+                desc.SlopeScaledDepthBias = c.depthBiasSlope * -1.0f;
+            }
+            ID3D11RasterizerState* newRS = nullptr;
+            if (SUCCEEDED(dev->CreateRasterizerState(&desc, &newRS)) && newRS) {
+                ID3D11RasterizerState* oldRS = g_overrideRS.exchange(newRS, std::memory_order_acq_rel);
+                if (oldRS) g_retiredObjects.push_back(oldRS);
+                g_lastRsKey = key;
+            }
+        }
+    }
+
+    bool wantDS = (c.depthTestMode > 0) || (c.depthWriteMode > 0);
+    if (!wantDS) {
+        g_overrideDS.store(nullptr, std::memory_order_release);
+        g_lastDsKey = 0;
+    } else {
+        uint64_t key = 1ULL | ((uint64_t)c.depthTestMode << 2) | ((uint64_t)c.depthWriteMode << 6);
+        if (key != g_lastDsKey) {
+            D3D11_DEPTH_STENCIL_DESC desc{};
+            desc.DepthEnable = (c.depthTestMode == 2) ? FALSE : TRUE;
+            desc.DepthWriteMask = (c.depthWriteMode == 2) ? D3D11_DEPTH_WRITE_MASK_ZERO : D3D11_DEPTH_WRITE_MASK_ALL;
+            desc.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
+            desc.StencilEnable = FALSE;
+            ID3D11DepthStencilState* newDS = nullptr;
+            if (SUCCEEDED(dev->CreateDepthStencilState(&desc, &newDS)) && newDS) {
+                ID3D11DepthStencilState* oldDS = g_overrideDS.exchange(newDS, std::memory_order_acq_rel);
+                if (oldDS) g_retiredObjects.push_back(oldDS);
+                g_lastDsKey = key;
+            }
+        }
+    }
+
+    bool wantBS = (c.colorWriteMask != 0x0Fu) || (c.alphaToCoverage != 0);
+    if (!wantBS) {
+        g_overrideBS.store(nullptr, std::memory_order_release);
+        g_lastBsKey = 0;
+    } else {
+        uint32_t key = 1u | ((c.colorWriteMask & 0x0Fu) << 2) | ((c.alphaToCoverage ? 1u : 0u) << 8);
+        if (key != g_lastBsKey) {
+            D3D11_BLEND_DESC desc{};
+            desc.AlphaToCoverageEnable = c.alphaToCoverage ? TRUE : FALSE;
+            desc.IndependentBlendEnable = FALSE;
+            desc.RenderTarget[0].BlendEnable = FALSE;
+            desc.RenderTarget[0].RenderTargetWriteMask = (UINT8)(c.colorWriteMask & 0x0Fu);
+            ID3D11BlendState* newBS = nullptr;
+            if (SUCCEEDED(dev->CreateBlendState(&desc, &newBS)) && newBS) {
+                ID3D11BlendState* oldBS = g_overrideBS.exchange(newBS, std::memory_order_acq_rel);
+                if (oldBS) g_retiredObjects.push_back(oldBS);
+                g_lastBsKey = key;
+            }
+        }
+    }
 }
 
 static void SyncSharedMemory() {
@@ -270,6 +366,7 @@ static void SyncSharedMemory() {
     }
     if (!hMap) {
         InterlockedExchange(&g_cfgValid, 0);
+        RebuildD3D11OverrideStatesAsync();
         return;
     }
     DWORD mapAccess = canWrite ? (FILE_MAP_READ | FILE_MAP_WRITE) : FILE_MAP_READ;
@@ -297,6 +394,7 @@ static void SyncSharedMemory() {
         InterlockedExchange(&g_cfgValid, 0);
     }
     CloseHandle(hMap);
+    RebuildD3D11OverrideStatesAsync();
 }
 
 static DWORD FloatToDword(float f) {
@@ -406,186 +504,70 @@ static void HookD3D9Methods(IDirect3DDevice9* dev) {
     InstallInlineHook(vt[84], (void*)HookD9DrawIndexedPrimitiveUP, (void**)&g_origD9DrawIndexedPrimitiveUP);
 }
 
-static bool NeedsD3D11RasterOverride(const NullShiftGfxSharedConfig& c) {
-    return (c.polygonMode >= 0) || (c.cullMode >= 0) || (c.frontFace >= 0) || (c.depthClampMode > 0) || (c.depthBiasEnable != 0);
-}
-
-static bool NeedsD3D11DepthOverride(const NullShiftGfxSharedConfig& c) {
-    return (c.depthTestMode > 0) || (c.depthWriteMode > 0);
-}
-
-static bool NeedsD3D11BlendOverride(const NullShiftGfxSharedConfig& c) {
-    return (c.colorWriteMask != 0x0Fu) || (c.alphaToCoverage != 0);
-}
-
-struct D3D11SavedStates {
-    ID3D11RasterizerState* prevRS = nullptr;
-    ID3D11DepthStencilState* prevDS = nullptr;
-    UINT prevStencilRef = 0;
-    ID3D11BlendState* prevBS = nullptr;
-    FLOAT prevBlendFactor[4] = { 0, 0, 0, 0 };
-    UINT prevSampleMask = 0xFFFFFFFFu;
-    bool appliedRS = false;
-    bool appliedDS = false;
-    bool appliedBS = false;
-};
-
-static void BeginD3D11Overrides(ID3D11DeviceContext* ctx, D3D11SavedStates& saved) {
-    if (!g_cfgValid || !ctx) return;
-    NullShiftGfxSharedConfig c = g_cfg;
-    bool wantRS = NeedsD3D11RasterOverride(c);
-    bool wantDS = NeedsD3D11DepthOverride(c);
-    bool wantBS = NeedsD3D11BlendOverride(c);
-    if (!wantRS && !wantDS && !wantBS) return;
-
+static void CaptureGameDeviceOnce(ID3D11DeviceChild* child) {
+    if (!child || g_gameD11Device.load(std::memory_order_relaxed) != nullptr) return;
     ID3D11Device* dev = nullptr;
-    ctx->GetDevice(&dev);
-    if (!dev) return;
-
-    std::lock_guard<std::mutex> lock(g_d11CacheMutex);
-    auto& cache = g_d11Cache[dev];
-
-    if (wantRS) {
-        uint64_t key = ((uint64_t)(c.polygonMode + 2))
-            | ((uint64_t)(c.cullMode + 2) << 4)
-            | ((uint64_t)(c.frontFace + 2) << 8)
-            | ((uint64_t)(c.depthClampMode) << 12)
-            | ((uint64_t)(c.depthBiasEnable ? 1 : 0) << 16);
-        if (!cache.rsState || cache.rsKey != key) {
-            if (cache.rsState) { cache.rsState->Release(); cache.rsState = nullptr; }
-            D3D11_RASTERIZER_DESC desc{};
-            desc.FillMode = (c.polygonMode == 1 || c.polygonMode == 2) ? D3D11_FILL_WIREFRAME : D3D11_FILL_SOLID;
-            desc.CullMode = (c.cullMode == 0) ? D3D11_CULL_NONE : (c.cullMode == 1 ? D3D11_CULL_FRONT : D3D11_CULL_BACK);
-            desc.FrontCounterClockwise = (c.frontFace == 0) ? TRUE : FALSE;
-            desc.DepthClipEnable = (c.depthClampMode == 1) ? FALSE : TRUE;
-            desc.ScissorEnable = FALSE;
-            desc.MultisampleEnable = TRUE;
-            desc.AntialiasedLineEnable = TRUE;
-            if (c.depthBiasEnable) {
-                desc.DepthBias = (INT)(c.depthBiasConstant * -10);
-                desc.SlopeScaledDepthBias = c.depthBiasSlope * -1.0f;
-            }
-            if (SUCCEEDED(dev->CreateRasterizerState(&desc, &cache.rsState))) {
-                cache.rsKey = key;
-            }
-        }
-        if (cache.rsState) {
-            ctx->RSGetState(&saved.prevRS);
-            ctx->RSSetState(cache.rsState);
-            saved.appliedRS = true;
+    child->GetDevice(&dev);
+    if (dev) {
+        ID3D11Device* expected = nullptr;
+        if (!g_gameD11Device.compare_exchange_strong(expected, dev, std::memory_order_acq_rel)) {
+            dev->Release();
         }
     }
-
-    if (wantDS) {
-        uint64_t key = ((uint64_t)c.depthTestMode) | ((uint64_t)c.depthWriteMode << 4);
-        if (!cache.dsState || cache.dsKey != key) {
-            if (cache.dsState) { cache.dsState->Release(); cache.dsState = nullptr; }
-            D3D11_DEPTH_STENCIL_DESC desc{};
-            desc.DepthEnable = (c.depthTestMode == 2) ? FALSE : TRUE;
-            desc.DepthWriteMask = (c.depthWriteMode == 2) ? D3D11_DEPTH_WRITE_MASK_ZERO : D3D11_DEPTH_WRITE_MASK_ALL;
-            desc.DepthFunc = D3D11_COMPARISON_LESS_EQUAL;
-            desc.StencilEnable = FALSE;
-            if (SUCCEEDED(dev->CreateDepthStencilState(&desc, &cache.dsState))) {
-                cache.dsKey = key;
-            }
-        }
-        if (cache.dsState) {
-            ctx->OMGetDepthStencilState(&saved.prevDS, &saved.prevStencilRef);
-            ctx->OMSetDepthStencilState(cache.dsState, saved.prevStencilRef);
-            saved.appliedDS = true;
-        }
-    }
-
-    if (wantBS) {
-        uint32_t key = (c.colorWriteMask & 0x0Fu) | ((c.alphaToCoverage ? 1u : 0u) << 8);
-        if (!cache.bsState || cache.bsKey != key) {
-            if (cache.bsState) { cache.bsState->Release(); cache.bsState = nullptr; }
-            D3D11_BLEND_DESC desc{};
-            desc.AlphaToCoverageEnable = c.alphaToCoverage ? TRUE : FALSE;
-            desc.IndependentBlendEnable = FALSE;
-            desc.RenderTarget[0].BlendEnable = FALSE;
-            desc.RenderTarget[0].RenderTargetWriteMask = (UINT8)(c.colorWriteMask & 0x0Fu);
-            if (SUCCEEDED(dev->CreateBlendState(&desc, &cache.bsState))) {
-                cache.bsKey = key;
-            }
-        }
-        if (cache.bsState) {
-            ctx->OMGetBlendState(&saved.prevBS, saved.prevBlendFactor, &saved.prevSampleMask);
-            ctx->OMSetBlendState(cache.bsState, saved.prevBlendFactor, saved.prevSampleMask);
-            saved.appliedBS = true;
-        }
-    }
-
-    dev->Release();
 }
 
-static void EndD3D11Overrides(ID3D11DeviceContext* ctx, D3D11SavedStates& saved) {
-    if (saved.appliedRS) {
-        ctx->RSSetState(saved.prevRS);
-        if (saved.prevRS) saved.prevRS->Release();
-    }
-    if (saved.appliedDS) {
-        ctx->OMSetDepthStencilState(saved.prevDS, saved.prevStencilRef);
-        if (saved.prevDS) saved.prevDS->Release();
-    }
-    if (saved.appliedBS) {
-        ctx->OMSetBlendState(saved.prevBS, saved.prevBlendFactor, saved.prevSampleMask);
-        if (saved.prevBS) saved.prevBS->Release();
-    }
+static void STDMETHODCALLTYPE HookD11RSSetState(ID3D11DeviceContext* ctx, ID3D11RasterizerState* pState) {
+    if (pState) CaptureGameDeviceOnce(pState);
+    ID3D11RasterizerState* ov = g_overrideRS.load(std::memory_order_acquire);
+    g_origD11RSSetState(ctx, ov ? ov : pState);
+}
+
+static void STDMETHODCALLTYPE HookD11OMSetDepthStencilState(ID3D11DeviceContext* ctx, ID3D11DepthStencilState* pState, UINT stencilRef) {
+    if (pState) CaptureGameDeviceOnce(pState);
+    ID3D11DepthStencilState* ov = g_overrideDS.load(std::memory_order_acquire);
+    g_origD11OMSetDepthStencilState(ctx, ov ? ov : pState, stencilRef);
+}
+
+static void STDMETHODCALLTYPE HookD11OMSetBlendState(ID3D11DeviceContext* ctx, ID3D11BlendState* pState, const FLOAT blendFactor[4], UINT sampleMask) {
+    if (pState) CaptureGameDeviceOnce(pState);
+    ID3D11BlendState* ov = g_overrideBS.load(std::memory_order_acquire);
+    g_origD11OMSetBlendState(ctx, ov ? ov : pState, blendFactor, sampleMask);
 }
 
 static void STDMETHODCALLTYPE HookD11DrawIndexed(ID3D11DeviceContext* ctx, UINT indexCount, UINT startIndex, INT baseVertex) {
     InterlockedIncrement(&g_drawCounter);
-    if (g_cfgValid && g_cfg.rasterizerDiscard) return;
-    D3D11SavedStates saved{};
-    BeginD3D11Overrides(ctx, saved);
+    if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
     g_origD11DrawIndexed(ctx, indexCount, startIndex, baseVertex);
-    EndD3D11Overrides(ctx, saved);
 }
 
 static void STDMETHODCALLTYPE HookD11Draw(ID3D11DeviceContext* ctx, UINT vertexCount, UINT startVertex) {
     InterlockedIncrement(&g_drawCounter);
-    if (g_cfgValid && g_cfg.rasterizerDiscard) return;
-    D3D11SavedStates saved{};
-    BeginD3D11Overrides(ctx, saved);
+    if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
     g_origD11Draw(ctx, vertexCount, startVertex);
-    EndD3D11Overrides(ctx, saved);
 }
 
 static void STDMETHODCALLTYPE HookD11DrawIndexedInstanced(ID3D11DeviceContext* ctx, UINT indexCountPerInst, UINT instCount, UINT startIndex, INT baseVertex, UINT startInst) {
     InterlockedIncrement(&g_drawCounter);
-    if (g_cfgValid && g_cfg.rasterizerDiscard) return;
-    D3D11SavedStates saved{};
-    BeginD3D11Overrides(ctx, saved);
+    if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
     g_origD11DrawIndexedInstanced(ctx, indexCountPerInst, instCount, startIndex, baseVertex, startInst);
-    EndD3D11Overrides(ctx, saved);
 }
 
 static void STDMETHODCALLTYPE HookD11DrawInstanced(ID3D11DeviceContext* ctx, UINT vertexCountPerInst, UINT instCount, UINT startVertex, UINT startInst) {
     InterlockedIncrement(&g_drawCounter);
-    if (g_cfgValid && g_cfg.rasterizerDiscard) return;
-    D3D11SavedStates saved{};
-    BeginD3D11Overrides(ctx, saved);
+    if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
     g_origD11DrawInstanced(ctx, vertexCountPerInst, instCount, startVertex, startInst);
-    EndD3D11Overrides(ctx, saved);
 }
 
 static void STDMETHODCALLTYPE HookD11DrawIndexedInstancedIndirect(ID3D11DeviceContext* ctx, ID3D11Buffer* buf, UINT offset) {
     InterlockedIncrement(&g_drawCounter);
-    if (g_cfgValid && g_cfg.rasterizerDiscard) return;
-    D3D11SavedStates saved{};
-    BeginD3D11Overrides(ctx, saved);
+    if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
     g_origD11DrawIndexedInstancedIndirect(ctx, buf, offset);
-    EndD3D11Overrides(ctx, saved);
 }
 
 static void STDMETHODCALLTYPE HookD11DrawInstancedIndirect(ID3D11DeviceContext* ctx, ID3D11Buffer* buf, UINT offset) {
     InterlockedIncrement(&g_drawCounter);
-    if (g_cfgValid && g_cfg.rasterizerDiscard) return;
-    D3D11SavedStates saved{};
-    BeginD3D11Overrides(ctx, saved);
+    if (g_rasterDiscard.load(std::memory_order_relaxed)) return;
     g_origD11DrawInstancedIndirect(ctx, buf, offset);
-    EndD3D11Overrides(ctx, saved);
 }
 
 static void HookD3D11ContextMethods(ID3D11DeviceContext* ctx) {
@@ -596,8 +578,11 @@ static void HookD3D11ContextMethods(ID3D11DeviceContext* ctx) {
     InstallInlineHook(vt[13], (void*)HookD11Draw, (void**)&g_origD11Draw);
     InstallInlineHook(vt[20], (void*)HookD11DrawIndexedInstanced, (void**)&g_origD11DrawIndexedInstanced);
     InstallInlineHook(vt[21], (void*)HookD11DrawInstanced, (void**)&g_origD11DrawInstanced);
+    InstallInlineHook(vt[35], (void*)HookD11OMSetBlendState, (void**)&g_origD11OMSetBlendState);
+    InstallInlineHook(vt[36], (void*)HookD11OMSetDepthStencilState, (void**)&g_origD11OMSetDepthStencilState);
     InstallInlineHook(vt[39], (void*)HookD11DrawIndexedInstancedIndirect, (void**)&g_origD11DrawIndexedInstancedIndirect);
     InstallInlineHook(vt[40], (void*)HookD11DrawInstancedIndirect, (void**)&g_origD11DrawInstancedIndirect);
+    InstallInlineHook(vt[43], (void*)HookD11RSSetState, (void**)&g_origD11RSSetState);
 }
 
 static bool AttachToLoadedD3D9(HWND hWnd) {
@@ -681,14 +666,19 @@ static bool AttachToLoadedD3D11() {
     return hookedAny;
 }
 
-static void CleanupD3D11Cache() {
-    std::lock_guard<std::mutex> lock(g_d11CacheMutex);
-    for (auto& kv : g_d11Cache) {
-        if (kv.second.rsState) kv.second.rsState->Release();
-        if (kv.second.dsState) kv.second.dsState->Release();
-        if (kv.second.bsState) kv.second.bsState->Release();
+static void CleanupRetiredD3D11Objects() {
+    ID3D11RasterizerState* rs = g_overrideRS.exchange(nullptr, std::memory_order_acq_rel);
+    if (rs) rs->Release();
+    ID3D11DepthStencilState* ds = g_overrideDS.exchange(nullptr, std::memory_order_acq_rel);
+    if (ds) ds->Release();
+    ID3D11BlendState* bs = g_overrideBS.exchange(nullptr, std::memory_order_acq_rel);
+    if (bs) bs->Release();
+    for (IUnknown* obj : g_retiredObjects) {
+        if (obj) obj->Release();
     }
-    g_d11Cache.clear();
+    g_retiredObjects.clear();
+    ID3D11Device* dev = g_gameD11Device.exchange(nullptr, std::memory_order_acq_rel);
+    if (dev) dev->Release();
 }
 
 static DWORD WINAPI LiveHookThread(LPVOID) {
@@ -717,13 +707,17 @@ static DWORD WINAPI LiveHookThread(LPVOID) {
     }
 
     while (!g_shuttingDown) {
-        Sleep(100);
+        Sleep(80);
         SyncSharedMemory();
     }
 
+    g_overrideRS.store(nullptr, std::memory_order_release);
+    g_overrideDS.store(nullptr, std::memory_order_release);
+    g_overrideBS.store(nullptr, std::memory_order_release);
+    g_rasterDiscard.store(false, std::memory_order_relaxed);
     RemoveAllInlineHooks();
     Sleep(150);
-    CleanupD3D11Cache();
+    CleanupRetiredD3D11Objects();
     FreeLibraryAndExitThread(g_selfModule, 0);
     return 0;
 }
